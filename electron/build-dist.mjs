@@ -188,7 +188,9 @@ async function main() {
     process.exit(viteExit);
   }
 
-  const builderArgs = target === 'win' ? ['--win'] : ['--mac', '--arm64'];
+  // --publish never: di CI electron-builder otomatis mencoba upload ke GitHub Releases
+  // (butuh GH_TOKEN). Installer cukup diambil dari folder release/ / artifact workflow.
+  const builderArgs = [...(target === 'win' ? ['--win'] : ['--mac', '--arm64']), '--publish', 'never'];
   const builderEnv = { CSC_IDENTITY_AUTO_DISCOVERY: 'false' };
 
   console.log('[Dist] Mengemas aplikasi & membuat installer...');
