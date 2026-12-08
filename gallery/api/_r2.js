@@ -1,7 +1,8 @@
+// Kode di gallery/ berjalan sebagai ES module: Vercel ikut membaca package.json root ("type": "module").
 // Akses privat ke bucket Cloudflare R2 lewat S3 API (AWS Signature V4).
 // File berawalan "_" tidak dijadikan endpoint oleh Vercel, hanya dipakai bersama.
 // Tanpa dependency: cukup node:crypto + fetch bawaan Node 18+.
-const crypto = require('node:crypto');
+import crypto from 'node:crypto';
 
 function hmac(key, data) {
   return crypto.createHmac('sha256', key).update(data).digest();
@@ -21,7 +22,7 @@ function encodeKey(key) {
     .join('/');
 }
 
-function isR2Configured() {
+export function isR2Configured() {
   const env = process.env;
   return Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET_NAME);
 }
@@ -33,7 +34,7 @@ function isR2Configured() {
  * @param {{ range?: string, noStore?: boolean }} [options]
  * @returns {Promise<Response>}
  */
-async function fetchR2Object(key, options = {}) {
+export async function fetchR2Object(key, options = {}) {
   const cleanKey = String(key).replace(/^\/+/, '');
   const extraHeaders = {};
   if (options.range) extraHeaders.Range = options.range;
@@ -80,4 +81,3 @@ async function fetchR2Object(key, options = {}) {
   });
 }
 
-module.exports = { fetchR2Object, isR2Configured };

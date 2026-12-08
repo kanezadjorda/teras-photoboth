@@ -1,5 +1,5 @@
-const { Readable } = require('node:stream');
-const { fetchR2Object } = require('./_r2');
+import { Readable } from 'node:stream';
+import { fetchR2Object } from './_r2.js';
 
 // Hanya file sesi yang boleh dibaca dari bucket.
 function sanitizeKey(rawKey) {
@@ -11,7 +11,7 @@ function sanitizeKey(rawKey) {
 
 const PASSTHROUGH_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'];
 
-module.exports = async (req, res) => {
+export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Range');
@@ -65,4 +65,4 @@ module.exports = async (req, res) => {
     console.error('[Vercel API photo] Fetch error:', err);
     return res.status(500).send('Gagal mengambil file');
   }
-};
+}
