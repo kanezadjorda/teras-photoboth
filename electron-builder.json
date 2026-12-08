@@ -67,9 +67,10 @@
     "target": [
       {
         "target": "dmg",
-        "arch": ["arm64"]
+        "arch": ["x64", "arm64"]
       }
     ],
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
     "category": "public.app-category.photography",
     "extendInfo": {
       "NSCameraUsageDescription": "Aplikasi Teras Photobooth memerlukan akses kamera untuk pratinjau live dan pengambilan foto."

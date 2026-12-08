@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-macos:
-    name: Build macOS Apple Silicon (.dmg arm64)
+    name: Build macOS Intel x64 & Apple Silicon arm64 (.dmg)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -52,13 +52,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build installer macOS (.dmg arm64)
+      - name: Build installer macOS (.dmg x64 & arm64)
         run: npm run dist:mac
 
-      - name: Upload artifact DMG untuk MacBook klien
+      - name: Upload artifact DMG untuk Mac Intel (x64)
         uses: actions/upload-artifact@v4
         with:
-          name: Teras-Photobooth-macOS-arm64-DMG
-          path: release/*.dmg
+          name: Teras-Photobooth-macOS-Intel-x64-DMG
+          path: release/*-x64.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload artifact DMG untuk Mac Apple Silicon (arm64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Teras-Photobooth-macOS-AppleSilicon-arm64-DMG
+          path: release/*-arm64.dmg
           if-no-files-found: error
           retention-days: 30

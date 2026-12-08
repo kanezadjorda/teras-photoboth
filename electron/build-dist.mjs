@@ -11,6 +11,8 @@ const RELEASE_DIR = resolve(ROOT_DIR, 'release');
 const ELECTRON_BUILDER_CLI = resolve(ROOT_DIR, 'node_modules/electron-builder/cli.js');
 const VITE_CLI = resolve(ROOT_DIR, 'node_modules/vite/bin/vite.js');
 const MIN_INSTALLER_BYTES = 50 * 1024 * 1024; // 50 MB guard against truncated 189 KB stubs
+// Mac Intel (x64) & Apple Silicon (arm64): satu DMG per arsitektur.
+const MAC_ARCHS = ['x64', 'arm64'];
 
 function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, 'utf-8'));
@@ -38,12 +40,12 @@ function runElectronBuilder(args, envOverrides = {}) {
  */
 function assertPlatformCompatibility(target) {
   if (target === 'mac' && process.platform !== 'darwin') {
-    console.error('\n[Dist] Build installer macOS (.dmg arm64) tidak dapat dijalankan di OS ' + process.platform + '.');
+    console.error('\n[Dist] Build installer macOS (.dmg x64 & arm64) tidak dapat dijalankan di OS ' + process.platform + '.');
     console.error('[Dist] Apple Disk Image (.dmg) membutuhkan tool bawaan macOS (hdiutil).');
     console.error('[Dist] Cara termudah dari Windows (tanpa perlu install Git/Node.js di MacBook klien):');
     console.error('       1. Push kode ke GitHub');
     console.error('       2. Buka tab Actions -> "Build MacBook Installer (DMG)" -> klik "Run workflow"');
-    console.error('       3. Download artifact "Teras-Photobooth-macOS-arm64-DMG" dan kirim file .dmg ke klien.\n');
+    console.error('       3. Download artifact DMG sesuai chip Mac klien (Intel = x64, Apple M1/M2/M3/M4 = arm64).\n');
     process.exit(1);
   }
 }
@@ -115,22 +117,25 @@ function cleanStaleInstallerArtifacts({ includeArchive = true } = {}) {
  */
 function ensureNativeDependencies(target) {
   const platform = target === 'win' ? 'win32' : 'darwin';
-  const arch = target === 'win' ? 'x64' : 'arm64';
-  const prebuildFile = resolve(ROOT_DIR, 'node_modules/better-sqlite3/prebuilds', `${platform}-${arch}.node`);
+  const archs = target === 'win' ? ['x64'] : MAC_ARCHS;
 
-  if (existsSync(prebuildFile)) {
-    console.log(`[Dist] Prebuild native better-sqlite3 (${platform}-${arch}) terverifikasi.`);
-    return;
-  }
+  for (const arch of archs) {
+    const prebuildFile = resolve(ROOT_DIR, 'node_modules/better-sqlite3/prebuilds', `${platform}-${arch}.node`);
 
-  console.log(`[Dist] Menyelaraskan native module untuk ${platform}-${arch}...`);
-  const code = runNodeScript(ELECTRON_BUILDER_CLI, [
-    'install-app-deps',
-    `--platform=${platform}`,
-    `--arch=${arch}`
-  ]);
-  if (code !== 0) {
-    console.warn('[Dist] install-app-deps selesai dengan peringatan; melanjutkan proses packaging.');
+    if (existsSync(prebuildFile)) {
+      console.log(`[Dist] Prebuild native better-sqlite3 (${platform}-${arch}) terverifikasi.`);
+      continue;
+    }
+
+    console.log(`[Dist] Menyelaraskan native module untuk ${platform}-${arch}...`);
+    const code = runNodeScript(ELECTRON_BUILDER_CLI, [
+      'install-app-deps',
+      `--platform=${platform}`,
+      `--arch=${arch}`
+    ]);
+    if (code !== 0) {
+      console.warn('[Dist] install-app-deps selesai dengan peringatan; melanjutkan proses packaging.');
+    }
   }
 }
 
@@ -151,19 +156,30 @@ function verifyOutputArtifact(target) {
     throw new Error(`File installer (${ext}) tidak ditemukan di ${RELEASE_DIR}.`);
   }
 
-  const installerPath = resolve(RELEASE_DIR, files[0]);
-  const sizeBytes = statSync(installerPath).size;
-  const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(2);
-
-  if (sizeBytes < MIN_INSTALLER_BYTES) {
-    throw new Error(
-      `Installer ${files[0]} terpotong (${sizeMb} MB, kemungkinan terkunci antivirus/proses lain).`
-    );
+  // macOS: wajib ada DMG untuk setiap arsitektur (Intel x64 & Apple Silicon arm64).
+  if (target === 'mac') {
+    const missing = MAC_ARCHS.filter((arch) => !files.some((f) => f.endsWith(`-${arch}${ext}`)));
+    if (missing.length > 0) {
+      throw new Error(`DMG untuk arsitektur ${missing.join(', ')} tidak ditemukan di ${RELEASE_DIR}.`);
+    }
   }
 
   console.log(`\n[Dist] SUKSES! Installer siap didistribusikan:`);
-  console.log(`       File   : ${installerPath}`);
-  console.log(`       Ukuran : ${sizeMb} MB\n`);
+  for (const file of files) {
+    const installerPath = resolve(RELEASE_DIR, file);
+    const sizeBytes = statSync(installerPath).size;
+    const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(2);
+
+    if (sizeBytes < MIN_INSTALLER_BYTES) {
+      throw new Error(
+        `Installer ${file} terpotong (${sizeMb} MB, kemungkinan terkunci antivirus/proses lain).`
+      );
+    }
+
+    console.log(`       File   : ${installerPath}`);
+    console.log(`       Ukuran : ${sizeMb} MB`);
+  }
+  console.log('');
 }
 
 async function main() {
@@ -190,19 +206,22 @@ async function main() {
 
   // --publish never: di CI electron-builder otomatis mencoba upload ke GitHub Releases
   // (butuh GH_TOKEN). Installer cukup diambil dari folder release/ / artifact workflow.
-  const builderArgs = [...(target === 'win' ? ['--win'] : ['--mac', '--arm64']), '--publish', 'never'];
+  const builderArgs = [
+    ...(target === 'win' ? ['--win'] : ['--mac', ...MAC_ARCHS.map((arch) => `--${arch}`)]),
+    '--publish',
+    'never'
+  ];
   const builderEnv = { CSC_IDENTITY_AUTO_DISCOVERY: 'false' };
 
   console.log('[Dist] Mengemas aplikasi & membuat installer...');
   let builderExit = runElectronBuilder(builderArgs, builderEnv);
 
-  const unpackedDir = resolve(RELEASE_DIR, target === 'win' ? 'win-unpacked' : 'mac-arm64');
-  const unpackedEntry = resolve(
-    unpackedDir,
-    target === 'win' ? `${productName}.exe` : `${productName}.app`
-  );
-  if (builderExit !== 0 && existsSync(unpackedEntry)) {
-    console.warn('[Dist] Tahap pengemasan installer gagal (kemungkinan lock sementara antivirus/Spotlight). Mencoba ulang...');
+  // Coba ulang dari folder hasil packaging hanya untuk Windows (lock sementara antivirus).
+  // macOS membangun 2 arsitektur sekaligus, jadi --prepackaged satu folder tidak cocok di sana.
+  const unpackedDir = resolve(RELEASE_DIR, 'win-unpacked');
+  const unpackedEntry = resolve(unpackedDir, `${productName}.exe`);
+  if (target === 'win' && builderExit !== 0 && existsSync(unpackedEntry)) {
+    console.warn('[Dist] Tahap pengemasan installer gagal (kemungkinan lock sementara antivirus). Mencoba ulang...');
     await sleep(2500);
     cleanStaleInstallerArtifacts({ includeArchive: false });
     builderExit = runElectronBuilder(
