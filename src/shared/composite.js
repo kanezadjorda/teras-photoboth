@@ -68,6 +68,78 @@ export function getUniquePhotoCount(slots = []) {
 }
 
 /**
+ * Resolves the active template slot corresponding to a 0-based shot index.
+ * Matches slots by 1-based photo_index so double-strip / shared slots map accurately.
+ * PRD Reference: F-34
+ * @param {Array<{ x: number, y: number, w: number, h: number, photo_index?: number }>} slots
+ * @param {number} [shotIndex=0] - 0-based current shot index
+ * @returns {{ x: number, y: number, w: number, h: number, photo_index?: number }|null}
+ */
+export function getSlotForPhotoIndex(slots = [], shotIndex = 0) {
+  if (!Array.isArray(slots) || slots.length === 0) return null;
+  const targetPhotoIndex = shotIndex + 1;
+  const matched = slots.find((slot, idx) => getSlotPhotoIndex(slot, idx) === targetPhotoIndex);
+  return matched || slots[shotIndex] || slots[0] || null;
+}
+
+/**
+ * Calculates contain-fit dimensions to display the full camera frame inside a viewport
+ * without hidden CSS cropping.
+ * PRD Reference: F-34
+ * @param {number} sourceWidth
+ * @param {number} sourceHeight
+ * @param {number} containerWidth
+ * @param {number} containerHeight
+ * @returns {{ width: number, height: number }|null}
+ */
+export function calculateContainFit(sourceWidth, sourceHeight, containerWidth, containerHeight) {
+  if (sourceWidth <= 0 || sourceHeight <= 0 || containerWidth <= 0 || containerHeight <= 0) {
+    return null;
+  }
+
+  const sourceAspect = sourceWidth / sourceHeight;
+  const containerAspect = containerWidth / containerHeight;
+
+  if (containerAspect > sourceAspect) {
+    const height = containerHeight;
+    return {
+      width: Math.round(height * sourceAspect),
+      height: Math.round(height)
+    };
+  }
+
+  const width = containerWidth;
+  return {
+    width: Math.round(width),
+    height: Math.round(width / sourceAspect)
+  };
+}
+
+/**
+ * Calculates normalized percentage crop guide box coordinates matching renderComposite cover-fit.
+ * PRD Reference: F-34
+ * @param {number} sourceWidth
+ * @param {number} sourceHeight
+ * @param {{ w: number, h: number }|null|undefined} slot
+ * @returns {{ leftPct: number, topPct: number, widthPct: number, heightPct: number, slotAspect: number, hasCrop: boolean }|null}
+ */
+export function calculateCropGuideRect(sourceWidth, sourceHeight, slot) {
+  if (!slot || slot.w <= 0 || slot.h <= 0 || sourceWidth <= 0 || sourceHeight <= 0) {
+    return null;
+  }
+
+  const { sx, sy, sw, sh } = calculateCoverFit(sourceWidth, sourceHeight, slot.w, slot.h);
+  return {
+    leftPct: (sx / sourceWidth) * 100,
+    topPct: (sy / sourceHeight) * 100,
+    widthPct: (sw / sourceWidth) * 100,
+    heightPct: (sh / sourceHeight) * 100,
+    slotAspect: slot.w / slot.h,
+    hasCrop: sx > 0 || sy > 0
+  };
+}
+
+/**
  * Composites photos into template slots and overlays the transparent template PNG.
  * @param {object} options
  * @param {number} [options.canvasWidth=1200]

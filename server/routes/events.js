@@ -49,7 +49,7 @@ router.get('/active', (req, res) => {
  */
 router.post('/', (req, res) => {
   try {
-    const { id, nama, folder_path, set_active } = req.body;
+    const { id, nama, folder_path, set_active, mode_paket, gunakan_addon } = req.body;
 
     if (!nama || !nama.trim()) {
       return res.status(400).json({ success: false, error: 'Nama event wajib diisi' });
@@ -70,6 +70,12 @@ router.post('/', (req, res) => {
     ensureStoredDir(targetFolder);
 
     const shouldSetActive = Boolean(set_active);
+    const toFlag = (val, defaultFlag) => {
+      if (val === undefined) return defaultFlag;
+      return val === false || val === 0 || val === '0' || val === 'false' ? 0 : 1;
+    };
+    const isPackageMode = toFlag(mode_paket, 1);
+    const useAddon = toFlag(gunakan_addon, 0);
 
     const createTransaction = db.transaction(() => {
       if (shouldSetActive) {
@@ -77,9 +83,9 @@ router.post('/', (req, res) => {
       }
 
       db.prepare(`
-        INSERT INTO events (id, nama, folder_path, aktif, dibuat_pada)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(eventId, cleanName, targetFolder, shouldSetActive ? 1 : 0, nowIso);
+        INSERT INTO events (id, nama, folder_path, aktif, mode_paket, gunakan_addon, dibuat_pada)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(eventId, cleanName, targetFolder, shouldSetActive ? 1 : 0, isPackageMode, useAddon, nowIso);
 
       if (shouldSetActive) {
         db.prepare(`
@@ -95,6 +101,57 @@ router.post('/', (req, res) => {
     broadcastEvent('event_updated', created);
 
     res.status(201).json({ success: true, data: created });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * PATCH /api/events/:id/options
+ * Memperbarui opsi mode_paket (tanpa bayar QRIS) dan gunakan_addon untuk event
+ */
+router.patch('/:id/options', (req, res) => {
+  try {
+    const { id } = req.params;
+    const targetEvent = db.prepare('SELECT * FROM events WHERE id = ?').get(id);
+
+    if (!targetEvent) {
+      return res.status(404).json({ success: false, error: 'Event tidak ditemukan' });
+    }
+
+    const { mode_paket, gunakan_addon } = req.body || {};
+    const toFlag = (val) => (val === false || val === 0 || val === '0' || val === 'false' ? 0 : 1);
+    const updates = [];
+    const params = [];
+
+    if (mode_paket !== undefined) {
+      updates.push('mode_paket = ?');
+      params.push(toFlag(mode_paket));
+    }
+
+    if (gunakan_addon !== undefined) {
+      updates.push('gunakan_addon = ?');
+      params.push(toFlag(gunakan_addon));
+    }
+
+    if (updates.length > 0) {
+      params.push(id);
+      const tx = db.transaction(() => {
+        db.prepare(`UPDATE events SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+        if (id === 'evt_default' && gunakan_addon !== undefined) {
+          db.prepare(`
+            INSERT INTO settings (key, value) VALUES ('enable_addons', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+          `).run(String(toFlag(gunakan_addon)));
+        }
+      });
+      tx();
+    }
+
+    const updated = db.prepare('SELECT * FROM events WHERE id = ?').get(id);
+    broadcastEvent('event_updated', updated);
+
+    res.json({ success: true, data: updated });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }

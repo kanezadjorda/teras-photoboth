@@ -34,7 +34,9 @@ export function preventDoubleClick(button, action, loadingText = 'MEMPROSES...')
       await action(event);
     } catch (err) {
       console.error('[UI Helper] Kesalahan pada aksi tombol:', err);
-      // Pulihkan state jika tombol masih ada di DOM atau running in node env
+      throw err;
+    } finally {
+      // Pulihkan state jika tombol masih ada di DOM atau berjalan di lingkungan Node/test
       const isInDoc = typeof document === 'undefined' || (document.body && document.body.contains(button));
       if (isInDoc) {
         button.disabled = false;
@@ -42,7 +44,6 @@ export function preventDoubleClick(button, action, loadingText = 'MEMPROSES...')
         button.classList.remove('opacity-70', 'cursor-not-allowed');
         button.innerHTML = originalContent;
       }
-      throw err;
     }
   };
 }
@@ -93,16 +94,81 @@ export function setupOfflineMonitor(parent = document.body, message = 'KONEKSI I
  * PRD Reference: F-29
  * @param {object} options
  * @param {number} [options.timeoutSeconds=60]
+ * @param {number} [options.warningSeconds=0]
+ * @param {(remainingSeconds: number) => void} [options.onWarning]
+ * @param {() => void} [options.onWarningClear]
  * @param {() => void} options.onTimeout
  * @returns {{ start: () => void, stop: () => void, reset: () => void }}
  */
-export function createIdleTimer({ timeoutSeconds = 60, onTimeout }) {
+export function createIdleTimer({
+  timeoutSeconds = 60,
+  warningSeconds = 0,
+  onWarning,
+  onWarningClear,
+  onTimeout
+}) {
   let timer = null;
+  let warningTimer = null;
+  let warningInterval = null;
+  let isWarningActive = false;
+
   const timeoutMs = timeoutSeconds * 1000;
+  const effectiveWarningSeconds =
+    warningSeconds > 0 && typeof onWarning === 'function' && timeoutSeconds > 1
+      ? Math.min(warningSeconds, timeoutSeconds - 1)
+      : 0;
+
+  function clearTimers() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (warningTimer) {
+      clearTimeout(warningTimer);
+      warningTimer = null;
+    }
+    if (warningInterval) {
+      clearInterval(warningInterval);
+      warningInterval = null;
+    }
+  }
+
+  function clearWarningState() {
+    if (!isWarningActive) return;
+    isWarningActive = false;
+    if (typeof onWarningClear === 'function') {
+      onWarningClear();
+    }
+  }
+
+  function startWarningCountdown() {
+    let remaining = effectiveWarningSeconds;
+    isWarningActive = true;
+    onWarning(remaining);
+
+    warningInterval = setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        onWarning(remaining);
+      } else {
+        clearInterval(warningInterval);
+        warningInterval = null;
+      }
+    }, 1000);
+  }
 
   function reset() {
-    if (timer) clearTimeout(timer);
+    clearTimers();
+    clearWarningState();
+
+    if (effectiveWarningSeconds > 0) {
+      const warningDelayMs = (timeoutSeconds - effectiveWarningSeconds) * 1000;
+      warningTimer = setTimeout(startWarningCountdown, warningDelayMs);
+    }
+
     timer = setTimeout(() => {
+      clearTimers();
+      isWarningActive = false;
       if (typeof onTimeout === 'function') {
         onTimeout();
       }
@@ -122,10 +188,8 @@ export function createIdleTimer({ timeoutSeconds = 60, onTimeout }) {
   }
 
   function stop() {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    clearTimers();
+    clearWarningState();
     if (typeof window !== 'undefined') {
       events.forEach((evt) => window.removeEventListener(evt, handleActivity));
     }
@@ -133,3 +197,13 @@ export function createIdleTimer({ timeoutSeconds = 60, onTimeout }) {
 
   return { start, stop, reset };
 }
+
+/**
+ * Format angka ke format mata uang Rupiah
+ * @param {number|string} amount
+ * @returns {string} Contoh: "RP 15.000"
+ */
+export function formatRupiah(amount) {
+  return `RP ${Number(amount || 0).toLocaleString('id-ID')}`;
+}
+

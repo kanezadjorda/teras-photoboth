@@ -80,6 +80,22 @@ router.get('/daily', (req, res) => {
       ? db.prepare(allTimeRevQuery).get(event_id)
       : db.prepare(allTimeRevQuery).get();
 
+    // 3.b Statistik Add-on
+    const addonTodayQuery = event_id
+      ? `SELECT count(p.id) as count, coalesce(sum(p.nominal), 0) as revenue
+         FROM payments p
+         JOIN sessions s ON p.session_id = s.id
+         WHERE p.tipe = 'addon' AND p.status IN ('lunas', 'paid')
+           AND (substr(p.dibayar_pada, 1, 10) = ? OR p.dibayar_pada IS NULL)
+           AND s.event_id = ?`
+      : `SELECT count(p.id) as count, coalesce(sum(p.nominal), 0) as revenue
+         FROM payments p
+         WHERE p.tipe = 'addon' AND p.status IN ('lunas', 'paid')
+           AND (substr(p.dibayar_pada, 1, 10) = ? OR p.dibayar_pada IS NULL)`;
+    const addonToday = event_id
+      ? db.prepare(addonTodayQuery).get(today, event_id)
+      : db.prepare(addonTodayQuery).get(today);
+
     // 4. Breakdown template terpopuler
     const popularQuery = event_id
       ? `SELECT 
@@ -112,7 +128,9 @@ router.get('/daily', (req, res) => {
         today: {
           total_sessions: todaySessions.count,
           paid_sessions: todayRevenue.paid_count,
-          revenue: todayRevenue.total_revenue
+          revenue: todayRevenue.total_revenue,
+          addon_count: addonToday.count,
+          addon_revenue: addonToday.revenue
         },
         all_time: {
           total_sessions: allTimeSessions.count,
@@ -143,14 +161,23 @@ router.get('/export-csv', (req, res) => {
           s.dibuat_pada,
           coalesce(e.nama, 'Event Reguler') as event_nama,
           coalesce(t.nama, 'Belum Dipilih') as template_nama,
-          coalesce(p.nominal, 0) as nominal,
+          coalesce(
+            nullif(sum(case when p.status in ('lunas', 'paid') then p.nominal else 0 end), 0),
+            max(p.nominal),
+            0
+          ) as nominal,
           s.status as session_status,
-          coalesce(p.status, 'unpaid') as payment_status
+          coalesce(
+            max(case when p.status in ('lunas', 'paid') then 'lunas' end),
+            max(p.status),
+            case when e.mode_paket = 1 then 'paket_event' else 'unpaid' end
+          ) as payment_status
         FROM sessions s
         LEFT JOIN events e ON s.event_id = e.id
         LEFT JOIN templates t ON s.template_id = t.id
         LEFT JOIN payments p ON p.session_id = s.id
         WHERE s.event_id = ?
+        GROUP BY s.id
         ORDER BY s.rowid ASC`
       : `SELECT 
           s.rowid as session_no,
@@ -158,13 +185,22 @@ router.get('/export-csv', (req, res) => {
           s.dibuat_pada,
           coalesce(e.nama, 'Event Reguler') as event_nama,
           coalesce(t.nama, 'Belum Dipilih') as template_nama,
-          coalesce(p.nominal, 0) as nominal,
+          coalesce(
+            nullif(sum(case when p.status in ('lunas', 'paid') then p.nominal else 0 end), 0),
+            max(p.nominal),
+            0
+          ) as nominal,
           s.status as session_status,
-          coalesce(p.status, 'unpaid') as payment_status
+          coalesce(
+            max(case when p.status in ('lunas', 'paid') then 'lunas' end),
+            max(p.status),
+            case when e.mode_paket = 1 then 'paket_event' else 'unpaid' end
+          ) as payment_status
         FROM sessions s
         LEFT JOIN events e ON s.event_id = e.id
         LEFT JOIN templates t ON s.template_id = t.id
         LEFT JOIN payments p ON p.session_id = s.id
+        GROUP BY s.id
         ORDER BY s.rowid ASC`;
 
     const rows = event_id ? db.prepare(query).all(event_id) : db.prepare(query).all();

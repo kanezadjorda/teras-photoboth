@@ -16,6 +16,19 @@ const VITE_DEV_SERVER = `http://localhost:${DEFAULTS.CLIENT_PORT}`;
 let adminWindow = null;
 let kioskWindow = null;
 
+// Pastikan hanya satu instance aplikasi berjalan agar port server & file DB tidak bentrok
+const gotSingleInstanceLock = app ? app.requestSingleInstanceLock() : true;
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else if (app) {
+  app.on('second-instance', () => {
+    if (adminWindow && !adminWindow.isDestroyed()) {
+      if (adminWindow.isMinimized()) adminWindow.restore();
+      adminWindow.focus();
+    }
+  });
+}
+
 /**
  * Menerapkan konfigurasi keamanan ketat untuk BrowserWindow
  * Mengacu pada Praktik Terbaik Keamanan Electron Windows 11 & PRD
@@ -114,6 +127,23 @@ async function createWindows() {
   });
   applySecurityHandlers(kioskWindow);
 
+  // Tutup jendela kiosk dengan aman (keluar fullscreen dulu untuk macOS) saat admin ditutup
+  adminWindow.on('closed', () => {
+    adminWindow = null;
+    if (kioskWindow && !kioskWindow.isDestroyed()) {
+      if (kioskWindow.isFullScreen()) {
+        kioskWindow.setFullScreen(false);
+      }
+      kioskWindow.close();
+    }
+    kioskWindow = null;
+    app.quit();
+  });
+
+  kioskWindow.on('closed', () => {
+    kioskWindow = null;
+  });
+
   if (isDev) {
     const loadWithRetry = async (win, url, maxRetries = 15, delayMs = 500) => {
       for (let i = 0; i < maxRetries; i++) {
@@ -190,7 +220,6 @@ ipcMain.handle('printer:print-silent', async (event, options = {}) => {
         printBackground: true,
         color: true,
         margins: { marginType: 'none' },
-        pageSize: { width: 101600, height: 152400 }, // 4x6 inch (4R) in microns
         ...options
       },
       (success, failureReason) => {
@@ -219,6 +248,7 @@ ipcMain.handle('printer:open-settings', async (_event, printerName) => {
 });
 
 app.whenReady().then(async () => {
+  if (!gotSingleInstanceLock) return;
   // All writes go to DATA_DIR; the app folder (app.asar) is read-only when packaged (PRD 8.1)
   if (!process.env.DATA_DIR) {
     process.env.DATA_DIR = app.isPackaged
@@ -228,6 +258,7 @@ app.whenReady().then(async () => {
   mkdirSync(process.env.DATA_DIR, { recursive: true });
   if (app.isPackaged) {
     process.env.BUNDLED_TEMPLATES_DIR = resolve(process.resourcesPath, 'templates');
+    process.env.BUNDLED_MODELS_DIR = resolve(process.resourcesPath, 'models');
   }
 
   // Load environment variables (.env) from packaged resourcesPath or dev folder

@@ -144,7 +144,18 @@ export async function createQrisCharge({ orderId, amount }) {
     body: JSON.stringify(body)
   });
 
-  const data = await response.json();
+  let data = {};
+  if (typeof response.text === 'function') {
+    const rawText = await response.text();
+    try {
+      data = JSON.parse(rawText);
+    } catch (_parseErr) {
+      console.error(`[Midtrans] Respons bukan JSON (HTTP ${response.status}):`, rawText);
+      throw new Error(`Midtrans Gateway Error (HTTP ${response.status}): ${rawText.slice(0, 100)}`);
+    }
+  } else if (typeof response.json === 'function') {
+    data = await response.json();
+  }
 
   if (!response.ok) {
     const errorMsg = data.status_message || data.message || `Midtrans HTTP ${response.status}`;

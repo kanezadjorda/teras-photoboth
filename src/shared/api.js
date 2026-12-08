@@ -4,7 +4,24 @@
 
 import { DEFAULTS } from './constants.js';
 
-const BASE_URL = `http://localhost:${DEFAULTS.SERVER_PORT}/api`;
+export const SERVER_ORIGIN = `http://localhost:${DEFAULTS.SERVER_PORT}`;
+const BASE_URL = `${SERVER_ORIGIN}/api`;
+
+function buildAssetUrl(prefix, value) {
+  if (!value) return '';
+  if (/^(https?:|data:|blob:)/i.test(value)) return value;
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const clean = String(value).replace(new RegExp(`^/?(${escaped}/)?`), '');
+  return `${SERVER_ORIGIN}/${prefix}/${clean}`;
+}
+
+export function getTemplateUrl(filePng) {
+  return buildAssetUrl('templates', filePng);
+}
+
+export function getPhotoUrl(pathOrFile) {
+  return buildAssetUrl('photos', pathOrFile);
+}
 
 export async function fetchApi(endpoint, options = {}) {
   const url = `${BASE_URL}${endpoint}`;
@@ -65,8 +82,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ pin })
     }),
-  getHistory: (eventId = '') =>
-    fetchApi(eventId ? `/sessions/history?event_id=${encodeURIComponent(eventId)}` : '/sessions/history'),
+  getHistory: (paramsOrEventId = '') => {
+    const raw =
+      typeof paramsOrEventId === 'string'
+        ? { eventId: paramsOrEventId }
+        : (paramsOrEventId || {});
+
+    const qs = new URLSearchParams();
+    if (raw.eventId) qs.set('event_id', raw.eventId);
+    if (raw.page) qs.set('page', String(raw.page));
+    if (raw.limit) qs.set('limit', String(raw.limit));
+    if (raw.search) qs.set('search', raw.search);
+    if (raw.paymentStatus && raw.paymentStatus !== 'all') qs.set('payment_status', raw.paymentStatus);
+    if (raw.dateRange && raw.dateRange !== 'all') qs.set('date_range', raw.dateRange);
+    if (raw.dateRange === 'custom' && raw.date) qs.set('date', raw.date);
+
+    const queryString = qs.toString();
+    return fetchApi(queryString ? `/sessions/history?${queryString}` : '/sessions/history');
+  },
   reprintSession: (sessionId) =>
     fetchApi(`/sessions/${sessionId}/reprint`, { method: 'POST' }),
   getDailyReport: (eventId = '') =>
@@ -79,13 +112,35 @@ export const api = {
   getActiveEvent: () => fetchApi('/events/active'),
   createEvent: (data) =>
     fetchApi('/events', { method: 'POST', body: JSON.stringify(data) }),
+  updateEventOptions: (id, data) =>
+    fetchApi(`/events/${id}/options`, { method: 'PATCH', body: JSON.stringify(data) }),
   activateEvent: (id) =>
     fetchApi(`/events/${id}/activate`, { method: 'PATCH' }),
   deactivateEvent: (id) =>
     fetchApi(`/events/${id}/deactivate`, { method: 'PATCH' }),
   deleteEvent: (id) =>
     fetchApi(`/events/${id}`, { method: 'DELETE' }),
-  getGalleryInfo: (token) => fetchApi(`/gallery/${token}`)
+  getGalleryInfo: (token) => fetchApi(`/gallery/${token}`),
+  getAddons: (activeOnly = false) => fetchApi(`/addons?active_only=${activeOnly}`),
+  getPendingAddonOrder: () => fetchApi('/addons/pending'),
+  createAddon: (data) =>
+    fetchApi('/addons', { method: 'POST', body: JSON.stringify(data) }),
+  updateAddon: (id, data) =>
+    fetchApi(`/addons/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteAddon: (id) =>
+    fetchApi(`/addons/${id}`, { method: 'DELETE' }),
+  getSessionAddon: (sessionId) =>
+    fetchApi(`/addons/session/${sessionId}`),
+  createAddonOrder: (data) =>
+    fetchApi('/addons/order', { method: 'POST', body: JSON.stringify(data) }),
+  getAddonOrderStatus: (orderId) =>
+    fetchApi(`/addons/order/${orderId}/status`),
+  cancelAddonOrder: (orderId) =>
+    fetchApi(`/addons/order/${orderId}/cancel`, { method: 'POST' }),
+  confirmAddonManual: (orderId) =>
+    fetchApi(`/addons/order/${orderId}/confirm-manual`, { method: 'POST' }),
+  markAddonPrinted: (orderId) =>
+    fetchApi(`/addons/order/${orderId}/printed`, { method: 'POST' })
 };
 
 // Graceful fallback for window.photobooth when running in web browser mode

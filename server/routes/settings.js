@@ -41,6 +41,16 @@ router.put('/', (req, res) => {
       for (const [key, value] of entries) {
         updateStmt.run(key, String(value));
       }
+      if (updates.enable_addons !== undefined) {
+        const addonFlag =
+          updates.enable_addons === false ||
+          updates.enable_addons === 0 ||
+          updates.enable_addons === '0' ||
+          updates.enable_addons === 'false'
+            ? 0
+            : 1;
+        db.prepare("UPDATE events SET gunakan_addon = ? WHERE id = 'evt_default'").run(addonFlag);
+      }
     });
 
     updateMany(Object.entries(updates));

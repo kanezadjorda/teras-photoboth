@@ -1,6 +1,6 @@
 import { resolve, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -19,6 +19,15 @@ export const UPLOADED_TEMPLATES_DIR = resolve(DATA_DIR, 'templates');
 
 /** Built-in template PNGs (read-only; extraResources when packaged). */
 export const BUNDLED_TEMPLATES_DIR = process.env.BUNDLED_TEMPLATES_DIR || resolve(PROJECT_ROOT, 'templates');
+
+/** Offline AI model assets (read-only; extraResources when packaged). */
+export const BUNDLED_MODELS_DIR = process.env.BUNDLED_MODELS_DIR || resolve(PROJECT_ROOT, 'models');
+
+/** MediaPipe WASM runtime directory (packaged resources/models/wasm or dev node_modules). */
+const PACKAGED_WASM_DIR = resolve(BUNDLED_MODELS_DIR, 'wasm');
+export const MEDIAPIPE_WASM_DIR = existsSync(PACKAGED_WASM_DIR)
+  ? PACKAGED_WASM_DIR
+  : resolve(PROJECT_ROOT, 'node_modules/@mediapipe/tasks-vision/wasm');
 
 /**
  * Resolves a stored folder/file path. Relative values (e.g. './data/photos/x')

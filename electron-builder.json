@@ -9,9 +9,11 @@
     "electron/**/*",
     "server/**/*",
     "src/shared/**/*",
+    "gallery/**/*",
     "package.json"
   ],
   "asar": true,
+  "disableAsarIntegrity": true,
   "npmRebuild": false,
   "asarUnpack": [
     "**/node_modules/better-sqlite3/**/*"
@@ -23,14 +25,31 @@
       "filter": ["**/*"]
     },
     {
+      "from": "models",
+      "to": "models",
+      "filter": ["**/*"]
+    },
+    {
+      "from": "node_modules/@mediapipe/tasks-vision/wasm",
+      "to": "models/wasm",
+      "filter": ["**/*"]
+    },
+    {
       "from": ".env",
       "to": ".env"
     }
   ],
   "win": {
+    "signAndEditExecutable": false,
+    "signExecutable": false,
+    "verifyUpdateCodeSignature": false,
     "target": [
       {
         "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "zip",
         "arch": ["x64"]
       }
     ]
@@ -44,6 +63,7 @@
     "shortcutName": "Teras Photobooth"
   },
   "mac": {
+    "identity": null,
     "target": [
       {
         "target": "dmg",

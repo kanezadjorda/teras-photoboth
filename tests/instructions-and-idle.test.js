@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createIdleTimer } from '../src/shared/ui.js';
 import { createInstructionsScreen } from '../src/kiosk/screens/instructions.js';
-import { INSTRUCTIONS_COPY } from '../src/shared/copy.js';
+import { INSTRUCTIONS_COPY, EVENT_INSTRUCTIONS_COPY } from '../src/shared/copy.js';
 
 describe('createIdleTimer Helper (PRD F-29)', () => {
   let listeners = {};
@@ -85,11 +85,82 @@ describe('createIdleTimer Helper (PRD F-29)', () => {
 
     expect(onTimeout).not.toHaveBeenCalled();
   });
+
+  it('triggers onWarning countdown in the last warningSeconds before onTimeout', () => {
+    const onWarning = vi.fn();
+    const onWarningClear = vi.fn();
+    const onTimeout = vi.fn();
+    const timer = createIdleTimer({
+      timeoutSeconds: 60,
+      warningSeconds: 10,
+      onWarning,
+      onWarningClear,
+      onTimeout
+    });
+
+    timer.start();
+
+    vi.advanceTimersByTime(49000);
+    expect(onWarning).not.toHaveBeenCalled();
+
+    // At 50s -> 10 seconds remaining
+    vi.advanceTimersByTime(1000);
+    expect(onWarning).toHaveBeenLastCalledWith(10);
+
+    // At 55s -> 5 seconds remaining
+    vi.advanceTimersByTime(5000);
+    expect(onWarning).toHaveBeenLastCalledWith(5);
+    expect(onTimeout).not.toHaveBeenCalled();
+
+    // At 60s -> timeout fires, warning never called with 0
+    vi.advanceTimersByTime(5000);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+    expect(onWarning).toHaveBeenCalledTimes(10);
+    expect(onWarning).toHaveBeenLastCalledWith(1);
+    expect(onWarningClear).not.toHaveBeenCalled();
+
+    timer.stop();
+  });
+
+  it('clears warning and resets countdown on user activity during warning window', () => {
+    const onWarning = vi.fn();
+    const onWarningClear = vi.fn();
+    const onTimeout = vi.fn();
+    const timer = createIdleTimer({
+      timeoutSeconds: 60,
+      warningSeconds: 10,
+      onWarning,
+      onWarningClear,
+      onTimeout
+    });
+
+    timer.start();
+
+    // Enter warning window at 52s (8s remaining)
+    vi.advanceTimersByTime(52000);
+    expect(onWarning).toHaveBeenLastCalledWith(8);
+
+    // User clicks/moves mouse -> warning cleared, full 60s reset
+    listeners['pointerdown']({ type: 'pointerdown' });
+    expect(onWarningClear).toHaveBeenCalledTimes(1);
+
+    // 49s later, still no new warning or timeout
+    vi.advanceTimersByTime(49000);
+    expect(onTimeout).not.toHaveBeenCalled();
+    expect(onWarning).toHaveBeenCalledTimes(3); // 10, 9, 8 only
+
+    // 1s later (50s after reset), warning starts fresh at 10
+    vi.advanceTimersByTime(1000);
+    expect(onWarning).toHaveBeenLastCalledWith(10);
+
+    timer.stop();
+    expect(onWarningClear).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('Layar Tata Cara / Instructions Screen (PRD F-26, F-29)', () => {
   let listeners = {};
-  let backBtn, nextBtn;
+  let backBtn, nextBtn, idleWarningBanner, idleCountdownEl;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -110,6 +181,7 @@ describe('Layar Tata Cara / Instructions Screen (PRD F-26, F-29)', () => {
         id,
         className: '',
         innerHTML: '',
+        textContent: '',
         dataset: {},
         classList: { add: vi.fn(), remove: vi.fn() },
         appendChild: vi.fn((child) => child),
@@ -118,6 +190,8 @@ describe('Layar Tata Cara / Instructions Screen (PRD F-26, F-29)', () => {
         querySelector: vi.fn((sel) => {
           if (sel === '#btn-instructions-back') return backBtn;
           if (sel === '#btn-instructions-next') return nextBtn;
+          if (sel === '#instructions-idle-warning') return idleWarningBanner;
+          if (sel === '#instructions-idle-countdown') return idleCountdownEl;
           return null;
         }),
         addEventListener: vi.fn((evt, cb) => {
@@ -137,6 +211,8 @@ describe('Layar Tata Cara / Instructions Screen (PRD F-26, F-29)', () => {
 
     backBtn = createMockElement('button', 'btn-instructions-back');
     nextBtn = createMockElement('button', 'btn-instructions-next');
+    idleWarningBanner = createMockElement('div', 'instructions-idle-warning');
+    idleCountdownEl = createMockElement('strong', 'instructions-idle-countdown');
 
     const mockDocument = {
       createElement: vi.fn((tag) => createMockElement(tag))
@@ -185,6 +261,46 @@ describe('Layar Tata Cara / Instructions Screen (PRD F-26, F-29)', () => {
     screen.unmount();
   });
 
+  it('shows warning banner during last 10s and hides it when user interacts', () => {
+    const onTimeout = vi.fn();
+    const parent = { appendChild: vi.fn() };
+
+    const screen = createInstructionsScreen({
+      onNext: vi.fn(),
+      onBack: vi.fn(),
+      onTimeout
+    });
+
+    screen.mount(parent);
+
+    // At 49s, warning still hidden
+    vi.advanceTimersByTime(49000);
+    expect(idleWarningBanner.classList.remove).not.toHaveBeenCalled();
+
+    // At 50s -> warning visible with countdown 10
+    vi.advanceTimersByTime(1000);
+    expect(idleWarningBanner.classList.remove).toHaveBeenCalledWith('hidden');
+    expect(idleCountdownEl.textContent).toBe('10');
+
+    // At 53s -> countdown 7
+    vi.advanceTimersByTime(3000);
+    expect(idleCountdownEl.textContent).toBe('7');
+
+    // User moves/clicks -> warning hidden and timeout reset
+    listeners['pointerdown']({ type: 'pointerdown' });
+    expect(idleWarningBanner.classList.add).toHaveBeenCalledWith('hidden');
+
+    vi.advanceTimersByTime(50000);
+    expect(onTimeout).not.toHaveBeenCalled();
+    expect(idleCountdownEl.textContent).toBe('10');
+
+    // Remaining 10s elapse -> triggers onTimeout
+    vi.advanceTimersByTime(10000);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+
+    screen.unmount();
+  });
+
   it('triggers onTimeout when 60s idle timeout expires', () => {
     const onTimeout = vi.fn();
     const parent = { appendChild: vi.fn() };
@@ -200,6 +316,37 @@ describe('Layar Tata Cara / Instructions Screen (PRD F-26, F-29)', () => {
 
     vi.advanceTimersByTime(60000);
     expect(onTimeout).toHaveBeenCalledTimes(1);
+
+    screen.unmount();
+  });
+
+  it('renders 3 steps without QRIS payment when isEventMode is true', () => {
+    const onNext = vi.fn();
+    const onBack = vi.fn();
+    const onTimeout = vi.fn();
+    const parent = { appendChild: vi.fn() };
+
+    const screen = createInstructionsScreen({
+      onNext,
+      onBack,
+      onTimeout,
+      isEventMode: true
+    });
+    screen.mount(parent);
+
+    const container = parent.appendChild.mock.calls[0][0];
+    expect(container.innerHTML).toContain(EVENT_INSTRUCTIONS_COPY.subtitle);
+    expect(container.innerHTML).toContain(EVENT_INSTRUCTIONS_COPY.btnNext);
+    expect(container.innerHTML).toContain('lg:grid-cols-3');
+    expect(container.innerHTML).not.toContain('BAYAR QRIS');
+
+    for (const step of EVENT_INSTRUCTIONS_COPY.steps) {
+      expect(container.innerHTML).toContain(step.title);
+      expect(container.innerHTML).toContain(step.desc);
+    }
+
+    nextBtn.click();
+    expect(onNext).toHaveBeenCalledTimes(1);
 
     screen.unmount();
   });

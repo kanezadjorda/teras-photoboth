@@ -5,6 +5,7 @@ import { SESSION_STATES } from '../../src/shared/constants.js';
 import { transitionSessionState } from '../../src/shared/session-state.js';
 import { broadcastEvent } from '../events.js';
 import { cancelSessionPayment } from './payments.js';
+import { querySessionHistory } from './history-query.js';
 
 const router = Router();
 
@@ -30,24 +31,46 @@ router.post('/', (req, res) => {
     const id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const token = randomUUID().replace(/-/g, '');
     const now = new Date().toISOString();
-    const initialStatus = req.body?.status || SESSION_STATES.WAITING_PAYMENT;
     const effectId = req.body?.effect_id || 'normal';
 
-    // Ambil event yang sedang aktif jika ada
+    // Ambil event yang sedang aktif dan cek mode paket serta opsi add-on
     let eventId = null;
+    let isEventPackage = false;
+    let useAddon = true;
     try {
-      const activeEvent = db.prepare('SELECT id FROM events WHERE aktif = 1 LIMIT 1').get();
-      eventId = activeEvent ? activeEvent.id : null;
+      const activeEvent = db.prepare('SELECT id, mode_paket, gunakan_addon FROM events WHERE aktif = 1 LIMIT 1').get();
+      if (activeEvent) {
+        eventId = activeEvent.id;
+        isEventPackage = Number(activeEvent.mode_paket) === 1;
+        useAddon = Number(activeEvent.gunakan_addon) === 1;
+      } else {
+        const addonSetting = db.prepare("SELECT value FROM settings WHERE key = 'enable_addons'").get();
+        useAddon = addonSetting ? addonSetting.value !== '0' && addonSetting.value !== 'false' : true;
+      }
     } catch (e) {
-      // fallback jika tabel events belum ada
+      // fallback jika tabel events/settings belum tersedia
     }
+
+    const initialStatus =
+      req.body?.status ||
+      (isEventPackage ? SESSION_STATES.CHOOSING_TEMPLATE : SESSION_STATES.WAITING_PAYMENT);
 
     db.prepare(`
       INSERT INTO sessions (id, token, template_id, event_id, status, effect_id, dibuat_pada)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(id, token, null, eventId, initialStatus, effectId, now);
 
-    const session = { id, token, template_id: null, event_id: eventId, status: initialStatus, effect_id: effectId, dibuat_pada: now };
+    const session = {
+      id,
+      token,
+      template_id: null,
+      event_id: eventId,
+      status: initialStatus,
+      effect_id: effectId,
+      mode_paket: isEventPackage ? 1 : 0,
+      gunakan_addon: useAddon ? 1 : 0,
+      dibuat_pada: now
+    };
     broadcastEvent('session_created', session);
 
     res.status(201).json({ success: true, data: session });
@@ -102,47 +125,21 @@ router.patch('/:id/status', async (req, res) => {
   }
 });
 
-// GET /api/sessions/history - Riwayat sesi transaksi (bisa difilter per event_id)
+// GET /api/sessions/history - Riwayat sesi transaksi terpaginasi & terfilter
 router.get('/history', (req, res) => {
   try {
-    const { event_id } = req.query;
+    const { rows, meta } = querySessionHistory(db, req.query);
 
-    let query = `
-      SELECT 
-        s.rowid as session_no,
-        s.id,
-        s.template_id,
-        s.event_id,
-        coalesce(e.nama, 'Event Reguler') as event_nama,
-        s.status as session_status,
-        s.dibuat_pada,
-        t.nama as template_nama,
-        p.nominal,
-        p.status as payment_status,
-        ph.path_file as composite_file
-      FROM sessions s
-      LEFT JOIN templates t ON s.template_id = t.id
-      LEFT JOIN events e ON s.event_id = e.id
-      LEFT JOIN payments p ON p.session_id = s.id
-      LEFT JOIN photos ph ON ph.session_id = s.id AND ph.urutan = 0
-    `;
-
-    const params = [];
-    if (event_id && event_id.trim()) {
-      query += ' WHERE s.event_id = ? ';
-      params.push(event_id.trim());
-    }
-
-    query += ' ORDER BY s.rowid DESC LIMIT 100';
-
-    const rows = db.prepare(query).all(...params);
+    const settingRow = db.prepare("SELECT value FROM settings WHERE key = 'gallery_base_url'").get();
+    const galleryBaseUrl = (settingRow?.value || process.env.GALLERY_BASE_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/+$/, '');
 
     const formattedRows = rows.map((r) => ({
       ...r,
-      formatted_session_no: String(r.session_no).padStart(4, '0')
+      formatted_session_no: String(r.session_no).padStart(4, '0'),
+      gallery_url: r.token ? `${galleryBaseUrl}/s/${r.token}` : ''
     }));
 
-    res.json({ success: true, data: formattedRows });
+    res.json({ success: true, data: formattedRows, meta });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -157,7 +154,12 @@ router.post('/:id/reprint', (req, res) => {
       return res.status(404).json({ success: false, error: 'Sesi tidak ditemukan' });
     }
 
-    const photo = db.prepare('SELECT path_file FROM photos WHERE session_id = ? AND urutan = 0').get(id);
+    const photo = db.prepare(`
+      SELECT path_file FROM photos 
+      WHERE session_id = ? AND (tipe = 'composite' OR (urutan = 0 AND tipe != 'composite_original'))
+      ORDER BY CASE WHEN tipe = 'composite' THEN 0 ELSE 1 END
+      LIMIT 1
+    `).get(id);
     if (!photo || !photo.path_file) {
       return res.status(400).json({ success: false, error: 'Foto komposit belum tersedia untuk sesi ini' });
     }

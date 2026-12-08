@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import './env.js';
-import { resolve } from 'node:path';
+import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initDb } from './db.js';
 import { sseHandler } from './events.js';
@@ -12,6 +12,7 @@ import paymentsRouter from './routes/payments.js';
 import photosRouter from './routes/photos.js';
 import reportsRouter from './routes/reports.js';
 import galleryRouter from './routes/gallery.js';
+import addonsRouter from './routes/addons.js';
 import { startR2QueueWorker } from './storage/r2.js';
 import { DEFAULTS } from '../src/shared/constants.js';
 
@@ -24,10 +25,13 @@ import {
   DEFAULT_PHOTOS_FOLDER,
   UPLOADED_TEMPLATES_DIR,
   BUNDLED_TEMPLATES_DIR,
+  BUNDLED_MODELS_DIR,
+  MEDIAPIPE_WASM_DIR,
   resolveStoredPath
 } from './paths.js';
 
 const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 export const app = express();
 const PORT = process.env.PORT || DEFAULTS.SERVER_PORT;
@@ -86,9 +90,11 @@ app.get('/photos/:filename', (req, res, next) => {
   next();
 });
 
-// Serve templates (uploaded first, then bundled read-only) and default photos folder
+// Serve templates (uploaded first, then bundled read-only), offline models, and default photos folder
 app.use('/templates', express.static(UPLOADED_TEMPLATES_DIR));
 app.use('/templates', express.static(BUNDLED_TEMPLATES_DIR));
+app.use('/models/wasm', express.static(MEDIAPIPE_WASM_DIR));
+app.use('/models', express.static(BUNDLED_MODELS_DIR));
 app.use('/photos', express.static(resolveStoredPath(DEFAULT_PHOTOS_FOLDER)));
 
 // Health check endpoint
@@ -119,11 +125,12 @@ app.use('/api/templates', templatesRouter);
 app.use('/api/sessions', sessionsRouter);
 app.use('/api/sessions', photosRouter);
 app.use('/api/payments', paymentsRouter);
+app.use('/api/addons', addonsRouter);
 app.use('/api/reports', reportsRouter);
 app.use('/api/gallery', galleryRouter);
 
 // Local Web Gallery (/s/:token)
-const galleryDir = resolve('gallery');
+const galleryDir = resolve(__dirname, '../gallery');
 app.get('/config.js', (req, res) => {
   res.type('application/javascript').send(`window.__GALLERY_CONFIG__ = { r2PublicUrl: "${process.env.R2_PUBLIC_URL || ''}" };`);
 });
@@ -135,15 +142,19 @@ app.get('/s/:token', (req, res) => {
 /**
  * Start Express HTTP server
  * @param {number} [port]
- * @returns {Promise<import('http').Server>}
+ * @returns {Promise<import('http').Server | null>}
  */
 export function startServer(port = PORT) {
   initDb();
   startR2QueueWorker();
-  return new Promise((resolvePromise) => {
+  return new Promise((resolvePromise, rejectPromise) => {
     const server = app.listen(port, () => {
       console.log(`[Express] Photobooth server running on http://localhost:${port}`);
       resolvePromise(server);
+    });
+    server.on('error', (err) => {
+      console.error(`[Express] Gagal menjalankan server pada port ${port}:`, err.message);
+      rejectPromise(err);
     });
   });
 }

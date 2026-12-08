@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { getCameraDevices, getOptimalCameraDeviceId, cameraService } from '../src/shared/camera.js';
+import {
+  getCameraDevices,
+  getOptimalCameraDeviceId,
+  cameraService,
+  parseMirrorSetting,
+  captureFrame
+} from '../src/shared/camera.js';
 
 describe('Camera Device Detection & Selection Logic (PRD F-08, F-14)', () => {
   let mockDevices = [];
@@ -237,6 +243,64 @@ describe('cameraService Singleton & Stream Reuse (PRD F-24, F-25)', () => {
     expect(cameraService.currentDeviceId).toBe('cam-dslr');
     expect(getUserMediaSpy).toHaveBeenCalledTimes(2);
     expect(mockTrack.stop).toHaveBeenCalled();
+  });
+});
+
+describe('Camera Mirroring Helpers & Frame Capture (PRD F-33)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('normalizes camera_mirror setting values accurately', () => {
+    expect(parseMirrorSetting('1')).toBe(true);
+    expect(parseMirrorSetting('true')).toBe(true);
+    expect(parseMirrorSetting(true)).toBe(true);
+    expect(parseMirrorSetting(1)).toBe(true);
+
+    expect(parseMirrorSetting('0')).toBe(false);
+    expect(parseMirrorSetting('false')).toBe(false);
+    expect(parseMirrorSetting(false)).toBe(false);
+    expect(parseMirrorSetting(0)).toBe(false);
+
+    expect(parseMirrorSetting(undefined, true)).toBe(true);
+    expect(parseMirrorSetting(null, false)).toBe(false);
+    expect(parseMirrorSetting('', true)).toBe(true);
+  });
+
+  it('applies horizontal flip on captureFrame only when mirror is true', () => {
+    const ctx = {
+      translate: vi.fn(),
+      scale: vi.fn(),
+      drawImage: vi.fn()
+    };
+    const mockCanvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => ctx),
+      toDataURL: vi.fn(() => 'data:image/jpeg;base64,mock')
+    };
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => mockCanvas)
+    });
+
+    const videoEl = { videoWidth: 1280, videoHeight: 720 };
+
+    const mirrored = captureFrame(videoEl, { mirror: true });
+    expect(mirrored).toBe('data:image/jpeg;base64,mock');
+    expect(ctx.translate).toHaveBeenCalledWith(1280, 0);
+    expect(ctx.scale).toHaveBeenCalledWith(-1, 1);
+    expect(ctx.drawImage).toHaveBeenCalledWith(videoEl, 0, 0, 1280, 720);
+
+    ctx.translate.mockClear();
+    ctx.scale.mockClear();
+    ctx.drawImage.mockClear();
+
+    const normal = captureFrame(videoEl, { mirror: false });
+    expect(normal).toBe('data:image/jpeg;base64,mock');
+    expect(ctx.translate).not.toHaveBeenCalled();
+    expect(ctx.scale).not.toHaveBeenCalled();
+    expect(ctx.drawImage).toHaveBeenCalledWith(videoEl, 0, 0, 1280, 720);
   });
 });
 

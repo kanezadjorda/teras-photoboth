@@ -9,7 +9,8 @@ import { createDoneScreen } from './screens/done.js';
 import { createRecoveryModal } from './screens/recovery-modal.js';
 import { setupOfflineMonitor } from '../shared/ui.js';
 import { getUniquePhotoCount } from '../shared/composite.js';
-import { api } from '../shared/api.js';
+import { parseMirrorSetting } from '../shared/camera.js';
+import { api, getPhotoUrl } from '../shared/api.js';
 import { SESSION_STATES, DEFAULTS, TIMEOUTS } from '../shared/constants.js';
 
 const appRoot = document.getElementById('app');
@@ -29,19 +30,36 @@ function renderScreen(screen) {
 }
 
 // 1. Welcome Screen
-function initWelcomeScreen() {
-  const welcome = createWelcomeScreen({
-    onStart: () => {
-      // Transition to Layar Tata Cara (PRD F-26)
-      initInstructionsScreen();
+async function initWelcomeScreen() {
+  let mirror = DEFAULTS.CAMERA_MIRROR;
+  try {
+    const settingsRes = await api.getSettings();
+    if (settingsRes?.data?.camera_mirror !== undefined) {
+      mirror = parseMirrorSetting(settingsRes.data.camera_mirror, DEFAULTS.CAMERA_MIRROR);
     }
+  } catch (e) {
+    console.warn('[Kiosk] Menggunakan default mirror kamera:', e.message);
+  }
+
+  const welcome = createWelcomeScreen({
+    mirror,
+    onStart: () => initInstructionsScreen()
   });
   renderScreen(welcome);
 }
 
-// 1.1 Instructions Screen (Tata Cara 4 Langkah & 60s Idle Timeout - PRD F-26, F-29)
-function initInstructionsScreen() {
+// 1.1 Instructions Screen (Tata Cara 3/4 Langkah & 60s Idle Timeout - PRD F-26, F-29, F-32)
+async function initInstructionsScreen() {
+  let isEventMode = false;
+  try {
+    const activeEventRes = await api.getActiveEvent();
+    isEventMode = Boolean(activeEventRes?.data && Number(activeEventRes.data.mode_paket) === 1);
+  } catch (e) {
+    console.warn('[Kiosk] Gagal mengecek status mode paket event:', e.message);
+  }
+
   const instructionsScreen = createInstructionsScreen({
+    isEventMode,
     onBack: () => {
       console.log('[Kiosk] Kembali ke Layar Welcome.');
       initWelcomeScreen();
@@ -52,11 +70,23 @@ function initInstructionsScreen() {
         const res = await api.createSession();
         const session = res.data;
         console.log('[Kiosk] Sesi dibuat:', session);
-        initPaymentScreen(session);
+        if (
+          isEventMode ||
+          session.status === SESSION_STATES.CHOOSING_TEMPLATE ||
+          Number(session.mode_paket) === 1
+        ) {
+          initChooseTemplateScreen(session);
+        } else {
+          initPaymentScreen(session);
+        }
       } catch (err) {
         console.error('[Kiosk] Gagal membuat sesi:', err);
         // Fallback for offline/standalone test
-        initPaymentScreen({ id: `sess_demo_${Date.now()}` });
+        if (isEventMode) {
+          initChooseTemplateScreen({ id: `sess_demo_${Date.now()}`, mode_paket: 1 });
+        } else {
+          initPaymentScreen({ id: `sess_demo_${Date.now()}` });
+        }
       }
     },
     onTimeout: () => {
@@ -102,26 +132,26 @@ function initChooseTemplateScreen(session) {
         console.error('[Kiosk] Gagal memperbarui status sesi:', err);
         await initCaptureScreen(session, template);
       }
-    },
-    onTimeout: async () => {
-      console.warn(`[Kiosk] Pemilihan template sesi ${session.id} timeout 60 detik tanpa aktivitas.`);
-      await cancelSession(session);
     }
   });
 
   renderScreen(chooseScreen);
 }
 
-// 3. Capture Screen (All Slots Sequence with Per-Shot Retake - PRD F-10)
+// 3. Capture Screen (All Slots Sequence with Per-Shot Retake - PRD F-10, F-33)
 async function initCaptureScreen(session, template) {
   let countdownSeconds = TIMEOUTS.COUNTDOWN_SECONDS || 3;
+  let initialMirror = DEFAULTS.CAMERA_MIRROR;
   try {
     const settingsRes = await api.getSettings();
     if (settingsRes?.data?.countdown_seconds) {
       countdownSeconds = parseInt(settingsRes.data.countdown_seconds, 10) || 3;
     }
+    if (settingsRes?.data?.camera_mirror !== undefined) {
+      initialMirror = parseMirrorSetting(settingsRes.data.camera_mirror, DEFAULTS.CAMERA_MIRROR);
+    }
   } catch (e) {
-    console.warn('[Kiosk] Menggunakan default countdown:', e.message);
+    console.warn('[Kiosk] Menggunakan default countdown & mirror:', e.message);
   }
 
   // Load existing saved photos for session recovery (PRD F-10)
@@ -135,7 +165,7 @@ async function initCaptureScreen(session, template) {
           .sort((a, b) => a.urutan - b.urutan);
 
         rawList.forEach((p) => {
-          existingPhotos[p.urutan - 1] = `/photos/${p.path_file}`;
+          existingPhotos[p.urutan - 1] = getPhotoUrl(p.path_file);
         });
       }
     } catch (err) {
@@ -155,7 +185,8 @@ async function initCaptureScreen(session, template) {
     template,
     countdownSeconds,
     existingPhotos,
-    onCaptureComplete: async (photos, slotVideos = []) => {
+    initialMirror,
+    onCaptureComplete: async (photos, slotVideos = [], slotVideoMirrors = []) => {
       console.log(`[Kiosk] Selesai mengambil ${photos.length} foto! Masuk ke review & pilih efek.`);
       try {
         if (isRealSession(session)) {
@@ -164,7 +195,15 @@ async function initCaptureScreen(session, template) {
       } catch (err) {
         console.warn('[Kiosk] Status update warning:', err.message);
       }
-      initReviewScreen(session, template, photos, countdownSeconds, session.effect_id || 'normal', slotVideos);
+      initReviewScreen(
+        session,
+        template,
+        photos,
+        countdownSeconds,
+        session.effect_id || 'normal',
+        slotVideos,
+        slotVideoMirrors
+      );
     }
   });
 
@@ -172,16 +211,21 @@ async function initCaptureScreen(session, template) {
 }
 
 // 4. Review & Effect Screen (with Photo Effects - PRD F-27, F-28)
-function initReviewScreen(session, template, photos, countdownSeconds = 3, currentEffectId = 'normal', slotVideos = []) {
+function initReviewScreen(
+  session,
+  template,
+  photos,
+  countdownSeconds = 3,
+  currentEffectId = 'normal',
+  slotVideos = [],
+  slotVideoMirrors = []
+) {
   const reviewScreen = createReviewScreen({
     template,
     photos,
     slotVideos,
+    slotVideoMirrors,
     initialEffectId: currentEffectId,
-    onTimeout: async () => {
-      console.warn(`[Kiosk] Review foto sesi ${session.id} timeout 60 detik tanpa aktivitas.`);
-      await cancelSession(session);
-    },
     onConfirm: async ({
       photos: confirmedPhotos,
       compositeDataUrl,
@@ -250,15 +294,15 @@ function initPrintingScreen(session, compositeUrl, copies, sessionNo) {
       } catch (err) {
         console.warn('[Kiosk] Gagal update status ke DONE:', err.message);
       }
-      await initDoneScreen(session, sessionNo);
+      await initDoneScreen(session, sessionNo, compositeUrl);
     }
   });
 
   renderScreen(printingScreen);
 }
 
-// 6. Done Screen (Soft File & QR Galeri Web)
-async function initDoneScreen(session, sessionNo) {
+// 6. Done Screen (Soft File & QR Galeri Web + Add-on Cetak Ekstra)
+async function initDoneScreen(session, sessionNo, compositeUrl = '') {
   let galleryBaseUrl = '';
   try {
     const settingsRes = await api.getSettings();
@@ -269,10 +313,26 @@ async function initDoneScreen(session, sessionNo) {
     console.warn('[Kiosk] Gagal membaca gallery_base_url:', err.message);
   }
 
+  // Jika compositeUrl tidak dikirim (misal pemulihan sesi), cari dari foto sesi tersimpan
+  let finalCompositeUrl = compositeUrl;
+  if (!finalCompositeUrl && isRealSession(session)) {
+    try {
+      const photosRes = await api.getSessionPhotos(session.id);
+      const compPhoto = photosRes.data?.photos?.find((p) => p.urutan === 0 || p.tipe === 'composite');
+      if (compPhoto) {
+        finalCompositeUrl = getPhotoUrl(compPhoto.path_file);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
   const doneScreen = createDoneScreen({
     session,
     sessionNo,
     galleryBaseUrl,
+    compositeUrl: finalCompositeUrl,
+    useAddon: session?.gunakan_addon !== undefined ? Number(session.gunakan_addon) === 1 : undefined,
     onFinished: () => {
       console.log('[Kiosk] Sesi selesai sepenuhnya. Kembali ke Layar Awal.');
       initWelcomeScreen();
@@ -351,7 +411,7 @@ async function resumeSession(session) {
           const settings = await api.getSettings().catch(() => ({ data: {} }));
           initPrintingScreen({
             session,
-            compositeUrl: `/photos/${composite.path_file}`,
+            compositeUrl: getPhotoUrl(composite.path_file),
             copies: settings.data?.copies_per_session || 1,
             sessionNo: String(session.rowid || 1).padStart(4, '0')
           });

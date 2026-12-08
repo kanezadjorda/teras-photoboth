@@ -4,7 +4,7 @@
  * PRD Reference: F-05, F-07, F-22, F-23
  */
 
-import { api } from '../../shared/api.js';
+import { api, getTemplateUrl } from '../../shared/api.js';
 import { detectTransparentSlots } from '../../shared/slot-detector.js';
 import { CANVAS_SPECS } from '../../shared/constants.js';
 import { getUniquePhotoCount, getSlotPhotoIndex } from '../../shared/composite.js';
@@ -53,7 +53,7 @@ export function createTemplateEditor({ onBack }) {
               </span>
             </div>
             <div class="aspect-[2/3] bg-[#FAFAFA] border border-[#E5E5E5] overflow-hidden flex items-center justify-center mb-3">
-              <img src="/templates/${tpl.file_png}" alt="${tpl.nama}" class="w-full h-full object-contain p-1" />
+              <img src="${getTemplateUrl(tpl.file_png)}" alt="${tpl.nama}" class="w-full h-full object-contain p-1" />
             </div>
             <div class="font-mono text-xs text-[#737373] space-y-1 mb-3">
               <div class="flex items-center justify-between">

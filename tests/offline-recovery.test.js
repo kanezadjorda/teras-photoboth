@@ -112,6 +112,41 @@ describe('Offline Resilience & Session Recovery (PRD Bagian 7 & 12)', () => {
       resolveAction();
       await call1;
       await call2;
+
+      // Button must be restored to enabled state after successful completion
+      expect(mockButton.disabled).toBe(false);
+      expect(mockButton.dataset.busy).toBe('false');
+      expect(mockButton.innerHTML).toBe('MULAI');
+    });
+
+    it('does not re-enable button if it was unmounted from document.body during action', async () => {
+      const mockButton = {
+        disabled: false,
+        dataset: {},
+        classList: {
+          add: () => {},
+          remove: () => {}
+        },
+        innerHTML: 'LANJUT',
+        textContent: 'LANJUT'
+      };
+
+      const originalDocument = globalThis.document;
+      try {
+        globalThis.document = {
+          body: {
+            contains: () => false
+          }
+        };
+
+        const clickHandler = preventDoubleClick(mockButton, async () => {}, 'MEMPROSES...');
+        await clickHandler();
+
+        expect(mockButton.disabled).toBe(true);
+        expect(mockButton.dataset.busy).toBe('true');
+      } finally {
+        globalThis.document = originalDocument;
+      }
     });
 
     it('restores button state on error', async () => {

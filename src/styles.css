@@ -465,15 +465,12 @@ body {
   html, body {
     margin: 0 !important;
     padding: 0 !important;
-    width: 4in !important;
-    height: 6in !important;
-    max-width: 4in !important;
-    max-height: 6in !important;
     background: #FFFFFF !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
-    overflow: hidden !important;
+    width: 100% !important;
+    height: auto !important;
   }
 
   body > * {
@@ -482,14 +479,9 @@ body {
 
   #photobooth-print-container {
     display: block !important;
-    position: absolute !important;
-    left: 0 !important;
-    top: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
-    width: 4in !important;
-    height: 6in !important;
-    overflow: hidden !important;
+    width: 100% !important;
   }
 
   .print-page {
@@ -505,6 +497,7 @@ body {
     margin: 0 !important;
     padding: 0 !important;
     overflow: hidden !important;
+    box-sizing: border-box !important;
   }
 
   .print-page:last-child {

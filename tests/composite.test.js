@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { calculateCoverFit, getSlotPhotoIndex, getUniquePhotoCount, renderComposite } from '../src/shared/composite.js';
+import {
+  calculateCoverFit,
+  calculateContainFit,
+  calculateCropGuideRect,
+  getSlotPhotoIndex,
+  getSlotForPhotoIndex,
+  getUniquePhotoCount,
+  renderComposite
+} from '../src/shared/composite.js';
+import { getTemplateUrl, getPhotoUrl, SERVER_ORIGIN } from '../src/shared/api.js';
 
 describe('Composite Engine - calculateCoverFit', () => {
   it('handles identical aspect ratios with no crop', () => {
@@ -82,6 +91,71 @@ describe('Slot Photo Index Logic (Double Strip / Shared Slots)', () => {
     expect(getUniquePhotoCount(null)).toBe(3);
   });
 
+  it('resolves active slot by 0-based shotIndex including shared photo_index templates (PRD F-34)', () => {
+    const doubleStripSlots = [
+      { x: 50, y: 50, w: 500, h: 500, photo_index: 1 },
+      { x: 50, y: 600, w: 500, h: 350, photo_index: 2 },
+      { x: 650, y: 50, w: 500, h: 500, photo_index: 1 },
+      { x: 650, y: 600, w: 500, h: 350, photo_index: 2 }
+    ];
+
+    expect(getSlotForPhotoIndex(doubleStripSlots, 0)).toEqual(doubleStripSlots[0]);
+    expect(getSlotForPhotoIndex(doubleStripSlots, 1)).toEqual(doubleStripSlots[1]);
+    expect(getSlotForPhotoIndex([], 0)).toBeNull();
+  });
+});
+
+describe('Crop Guide Pure Geometry Helpers (PRD F-34)', () => {
+  it('calculates contain-fit dimensions for wider and taller containers', () => {
+    // Container wider than 16:9 camera -> height-constrained
+    expect(calculateContainFit(1920, 1080, 1400, 720)).toEqual({ width: 1280, height: 720 });
+    // Container taller than 16:9 camera (portrait monitor) -> width-constrained
+    expect(calculateContainFit(1920, 1080, 640, 1000)).toEqual({ width: 640, height: 360 });
+    // Invalid dimensions return null
+    expect(calculateContainFit(0, 1080, 1000, 700)).toBeNull();
+    expect(calculateContainFit(1920, 1080, 0, 700)).toBeNull();
+  });
+
+  it('calculates crop guide percentages matching renderComposite cover-fit', () => {
+    // 16:9 camera (1920x1080) into 1:1 square slot (500x500) -> sw=1080, sx=420
+    const square = calculateCropGuideRect(1920, 1080, { w: 500, h: 500 });
+    expect(square.widthPct).toBeCloseTo(56.25, 2);
+    expect(square.leftPct).toBeCloseTo(21.875, 2);
+    expect(square.heightPct).toBe(100);
+    expect(square.topPct).toBe(0);
+    expect(square.hasCrop).toBe(true);
+
+    // 16:9 camera into 3:4 portrait slot (300x400) -> sw=810, sx=555
+    const portrait = calculateCropGuideRect(1920, 1080, { w: 300, h: 400 });
+    expect(portrait.widthPct).toBeCloseTo(42.1875, 2);
+    expect(portrait.leftPct).toBeCloseTo(28.90625, 2);
+    expect(portrait.heightPct).toBe(100);
+    expect(portrait.hasCrop).toBe(true);
+
+    // 16:9 camera into matching 16:9 slot -> no crop
+    const matched = calculateCropGuideRect(1920, 1080, { w: 1600, h: 900 });
+    expect(matched.leftPct).toBe(0);
+    expect(matched.topPct).toBe(0);
+    expect(matched.widthPct).toBe(100);
+    expect(matched.heightPct).toBe(100);
+    expect(matched.hasCrop).toBe(false);
+
+    // Portrait camera (1080x1920) into landscape 4:3 slot (400x300) -> crops top & bottom
+    const verticalCrop = calculateCropGuideRect(1080, 1920, { w: 400, h: 300 });
+    expect(verticalCrop.widthPct).toBe(100);
+    expect(verticalCrop.leftPct).toBe(0);
+    expect(verticalCrop.heightPct).toBeCloseTo((810 / 1920) * 100, 2);
+    expect(verticalCrop.topPct).toBeCloseTo((555 / 1920) * 100, 2);
+    expect(verticalCrop.hasCrop).toBe(true);
+
+    // Invalid slot returns null
+    expect(calculateCropGuideRect(1920, 1080, null)).toBeNull();
+    expect(calculateCropGuideRect(1920, 1080, { w: 0, h: 400 })).toBeNull();
+  });
+});
+
+describe('Composite Rendering with Shared Slots', () => {
+
   it('correctly maps shared photos to multiple slots in renderComposite', () => {
     const drawCalls = [];
     const mockContext = {
@@ -133,6 +207,24 @@ describe('Slot Photo Index Logic (Double Strip / Shared Slots)', () => {
     expect(drawCalls[2].img).toBe(photoA);
     expect(drawCalls[2].dx).toBe(250);
     expect(drawCalls[2].dy).toBe(10);
+  });
+});
+
+describe('Asset URL Helpers (Packaged Electron file:// compatibility)', () => {
+  it('resolves template and photo filenames or root-relative paths to local Express server origin', () => {
+    expect(getTemplateUrl('strip-3.png')).toBe(`${SERVER_ORIGIN}/templates/strip-3.png`);
+    expect(getTemplateUrl('/templates/tpl_123.png')).toBe(`${SERVER_ORIGIN}/templates/tpl_123.png`);
+    expect(getTemplateUrl('templates/tpl_123.png')).toBe(`${SERVER_ORIGIN}/templates/tpl_123.png`);
+    expect(getPhotoUrl('20261118-0001.jpg')).toBe(`${SERVER_ORIGIN}/photos/20261118-0001.jpg`);
+    expect(getPhotoUrl('/photos/20261118-0001.jpg')).toBe(`${SERVER_ORIGIN}/photos/20261118-0001.jpg`);
+  });
+
+  it('preserves absolute http, data, and blob URLs and handles empty values', () => {
+    expect(getTemplateUrl('data:image/png;base64,abc')).toBe('data:image/png;base64,abc');
+    expect(getPhotoUrl('https://cdn.example.com/photo.jpg')).toBe('https://cdn.example.com/photo.jpg');
+    expect(getPhotoUrl('blob:http://localhost/123')).toBe('blob:http://localhost/123');
+    expect(getTemplateUrl('')).toBe('');
+    expect(getPhotoUrl(null)).toBe('');
   });
 });
 

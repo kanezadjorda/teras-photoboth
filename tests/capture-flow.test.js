@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { createCaptureStateMachine, CAPTURE_SUB_STATES } from '../src/shared/capture-state.js';
+import { createCaptureScreen } from '../src/kiosk/screens/capture.js';
 import { db } from '../server/db.js';
 import { app } from '../server/index.js';
 
@@ -208,6 +209,305 @@ describe('Capture Shot Sub-State Machine & Flow (PRD F-10)', () => {
         body: JSON.stringify({ index: -1 })
       });
       expect(res.status).toBe(400);
+    });
+  });
+
+  describe('Capture Screen Mirror Toggle, Crop Guide & Face Detection AF (PRD F-33, F-34)', () => {
+    function createMockDom() {
+      const elementsById = new Map();
+      const makeEl = (tag, id = '') => {
+        const classes = new Set();
+        const attrs = {};
+        const listeners = {};
+        const children = [];
+        let _className = '';
+        const el = {
+          tagName: tag.toUpperCase(),
+          id,
+          textContent: '',
+          disabled: false,
+          src: '',
+          srcObject: null,
+          style: {},
+          readyState: tag === 'video' ? 4 : 0,
+          videoWidth: tag === 'video' ? 1920 : 0,
+          videoHeight: tag === 'video' ? 1080 : 0,
+          naturalWidth: tag === 'img' ? 1920 : 0,
+          naturalHeight: tag === 'img' ? 1080 : 0,
+          clientWidth: id === 'camera-viewport' ? 1400 : 0,
+          clientHeight: id === 'camera-viewport' ? 720 : 0,
+          width: 0,
+          height: 0,
+          _innerHTML: '',
+          get className() {
+            return _className;
+          },
+          set className(val) {
+            _className = String(val || '');
+            classes.clear();
+            _className.split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+          },
+          get innerHTML() {
+            return this._innerHTML;
+          },
+          set innerHTML(val) {
+            this._innerHTML = val;
+          },
+          getContext: vi.fn(() => ({
+            translate: vi.fn(),
+            scale: vi.fn(),
+            drawImage: vi.fn()
+          })),
+          toDataURL: vi.fn(() => 'data:image/jpeg;base64,mockcaptured'),
+          classList: {
+            add: vi.fn((...cls) => cls.forEach((c) => classes.add(c))),
+            remove: vi.fn((...cls) => cls.forEach((c) => classes.delete(c))),
+            contains: vi.fn((c) => classes.has(c))
+          },
+          setAttribute: vi.fn((k, v) => {
+            attrs[k] = String(v);
+          }),
+          getAttribute: vi.fn((k) => attrs[k] ?? null),
+          appendChild: vi.fn((child) => {
+            child.parentNode = el;
+            children.push(child);
+            return child;
+          }),
+          removeChild: vi.fn(),
+          play: vi.fn(async () => {}),
+          addEventListener: vi.fn((evt, cb) => {
+            listeners[evt] = cb;
+          }),
+          removeEventListener: vi.fn((evt) => {
+            delete listeners[evt];
+          }),
+          click: () => {
+            if (listeners.click) listeners.click();
+          },
+          querySelector: vi.fn((sel) => {
+            if (sel.startsWith('#')) {
+              const key = sel.slice(1);
+              if (!elementsById.has(key)) {
+                const tagGuess = key.includes('video') ? 'video' : key.includes('image') ? 'img' : key.includes('btn') ? 'button' : 'div';
+                elementsById.set(key, makeEl(tagGuess, key));
+              }
+              return elementsById.get(key);
+            }
+            if (sel.startsWith('.')) {
+              const cls = sel.slice(1);
+              return children.find((c) => c.classList.contains(cls)) || null;
+            }
+            return makeEl('div');
+          }),
+          _children: children
+        };
+        if (id) elementsById.set(id, el);
+        return el;
+      };
+
+      const root = makeEl('div', 'app');
+      vi.stubGlobal('document', {
+        createElement: vi.fn((tag) => makeEl(tag)),
+        getElementById: vi.fn((id) => elementsById.get(id) || makeEl('div', id))
+      });
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          enumerateDevices: vi.fn(async () => []),
+          getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }))
+        }
+      });
+
+      return { root, elementsById };
+    }
+
+    it('toggles mirror class on #camera-video, keeps #preview-image unflipped, and updates button state', () => {
+      try {
+        const { root, elementsById } = createMockDom();
+        const screen = createCaptureScreen({
+          template: { id: 'tpl_1', nama: 'Test', jumlah_slot: 1, slots: [{ x: 0, y: 0, w: 100, h: 100 }] },
+          initialMirror: true
+        });
+
+        screen.mount(root);
+
+        const videoEl = elementsById.get('camera-video');
+        const previewEl = elementsById.get('preview-image');
+        const mirrorBtn = elementsById.get('btn-toggle-mirror');
+
+        // Initial state: mirror ON on live video, never double-flipped on #preview-image
+        expect(videoEl.classList.contains('scale-x-[-1]')).toBe(true);
+        expect(previewEl.classList.contains('scale-x-[-1]')).toBe(false);
+        expect(mirrorBtn.textContent).toBe('MIRROR: AKTIF');
+        expect(mirrorBtn.getAttribute('aria-pressed')).toBe('true');
+
+        // Check object-contain markup and verify static #focus-reticle was removed (F-34)
+        const containerEl = root.appendChild.mock.calls[0][0];
+        expect(containerEl.innerHTML).toContain('id="preview-image" alt="Pratinjau Foto" class="hidden w-full h-full object-contain"');
+        expect(containerEl.innerHTML).toContain('id="face-tracking-layer"');
+        expect(containerEl.innerHTML).not.toContain('id="focus-reticle"');
+
+        // Toggle OFF
+        mirrorBtn.click();
+        expect(videoEl.classList.contains('scale-x-[-1]')).toBe(false);
+        expect(mirrorBtn.textContent).toBe('MIRROR: NONAKTIF');
+        expect(mirrorBtn.getAttribute('aria-pressed')).toBe('false');
+
+        // Toggle back ON
+        mirrorBtn.click();
+        expect(videoEl.classList.contains('scale-x-[-1]')).toBe(true);
+        expect(mirrorBtn.textContent).toBe('MIRROR: AKTIF');
+        expect(mirrorBtn.getAttribute('aria-pressed')).toBe('true');
+
+        screen.unmount();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('respects initialMirror=false from Admin default setting', () => {
+      try {
+        const { root, elementsById } = createMockDom();
+        const screen = createCaptureScreen({
+          template: { id: 'tpl_1', nama: 'Test', jumlah_slot: 1, slots: [{ x: 0, y: 0, w: 100, h: 100 }] },
+          initialMirror: false
+        });
+
+        screen.mount(root);
+
+        const videoEl = elementsById.get('camera-video');
+        const mirrorBtn = elementsById.get('btn-toggle-mirror');
+
+        expect(videoEl.classList.contains('scale-x-[-1]')).toBe(false);
+        expect(mirrorBtn.textContent).toBe('MIRROR: NONAKTIF');
+        expect(mirrorBtn.getAttribute('aria-pressed')).toBe('false');
+
+        screen.unmount();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('updates crop guide per slot aspect ratio and renders face detection boxes across live, countdown, outside-crop, and review (PRD F-34)', async () => {
+      vi.useFakeTimers();
+      let nextRafId = 1;
+      const rafCallbacks = new Map();
+      const cancelRafMock = vi.fn((id) => rafCallbacks.delete(id));
+      vi.stubGlobal('requestAnimationFrame', vi.fn((cb) => {
+        const id = nextRafId++;
+        rafCallbacks.set(id, cb);
+        return id;
+      }));
+      vi.stubGlobal('cancelAnimationFrame', cancelRafMock);
+
+      const flushFrame = (nowMs) => {
+        const entries = Array.from(rafCallbacks.entries());
+        rafCallbacks.clear();
+        for (const [, cb] of entries) {
+          cb(nowMs);
+        }
+      };
+
+      try {
+        const { root, elementsById } = createMockDom();
+        let currentDetections = [
+          // Centered inside 1920x1080 -> inside 1:1 crop guide (left 21.875%..78.125%)
+          { categories: [{ score: 0.95 }], boundingBox: { originX: 860, originY: 340, width: 200, height: 200 } }
+        ];
+        const mockFaceTracker = {
+          init: vi.fn(async () => ({})),
+          detect: vi.fn(() => currentDetections),
+          close: vi.fn()
+        };
+
+        const screen = createCaptureScreen({
+          template: {
+            id: 'tpl_multi_ratio',
+            nama: 'Kolase Campuran',
+            jumlah_slot: 2,
+            slots: [
+              { x: 50, y: 50, w: 500, h: 500, photo_index: 1 }, // 1:1 square
+              { x: 50, y: 600, w: 800, h: 600, photo_index: 2 } // 4:3 landscape
+            ]
+          },
+          countdownSeconds: 3,
+          initialMirror: true,
+          faceTracker: mockFaceTracker
+        });
+
+        screen.mount(root);
+
+        const stageEl = elementsById.get('camera-stage');
+        const guideOverlay = elementsById.get('crop-guide-overlay');
+        const guideBox = elementsById.get('crop-guide-box');
+        const trackingLayer = elementsById.get('face-tracking-layer');
+        const triggerBtn = elementsById.get('btn-trigger-photo');
+        const continueBtn = elementsById.get('btn-continue-photo');
+
+        // 1. LIVE shot #1 crop guide (1:1 slot inside 1920x1080, 1400x720 viewport -> stage 1280x720)
+        expect(stageEl.style.width).toBe('1280px');
+        expect(stageEl.style.height).toBe('720px');
+        expect(guideOverlay.classList.contains('hidden')).toBe(false);
+        expect(parseFloat(guideBox.style.width)).toBeCloseTo(56.25, 2);
+        expect(parseFloat(guideBox.style.left)).toBeCloseTo(21.875, 2);
+        expect(guideBox.getAttribute('data-slot-aspect')).toBe('1.0000');
+        expect(trackingLayer.getAttribute('data-tracking-state')).toBe('active');
+
+        // Run first detection frame -> cyan box inside AREA CETAK
+        flushFrame(100);
+        expect(mockFaceTracker.init).toHaveBeenCalledTimes(1);
+        expect(trackingLayer._children.length).toBe(5);
+        const primaryBox = trackingLayer._children[0];
+        expect(primaryBox.getAttribute('data-face-status')).toBe('inside');
+        expect(primaryBox.classList.contains('border-[#38BDF8]')).toBe(true);
+        expect(primaryBox.classList.contains('hidden')).toBe(false);
+        expect(primaryBox.querySelector('.face-warning-pill').classList.contains('hidden')).toBe(true);
+
+        // Move face far to raw left (originX=40 -> mirrored right ~90%) outside 1:1 crop guide -> amber warning + GESER MASUK pill
+        currentDetections = [
+          { categories: [{ score: 0.94 }], boundingBox: { originX: 40, originY: 340, width: 200, height: 200 } }
+        ];
+        flushFrame(200);
+        expect(primaryBox.getAttribute('data-face-status')).toBe('outside');
+        expect(primaryBox.classList.contains('border-[#F59E0B]')).toBe(true);
+        expect(parseFloat(primaryBox.style.left)).toBeGreaterThan(78); // Mirrored to right side
+        expect(primaryBox.querySelector('.face-warning-pill').classList.contains('hidden')).toBe(false);
+
+        // Move face back to center, then trigger COUNTDOWN -> green locked box
+        currentDetections = [
+          { categories: [{ score: 0.96 }], boundingBox: { originX: 860, originY: 340, width: 200, height: 200 } }
+        ];
+        flushFrame(300);
+        expect(primaryBox.getAttribute('data-face-status')).toBe('inside');
+
+        triggerBtn.click();
+        expect(primaryBox.getAttribute('data-face-status')).toBe('locked');
+        expect(primaryBox.classList.contains('border-[#2BB673]')).toBe(true);
+
+        // 3. REVIEWING_SHOT -> tracking layer hidden & loop stopped, crop guide stays visible
+        vi.advanceTimersByTime(3000);
+        expect(trackingLayer.getAttribute('data-tracking-state')).toBe('hidden');
+        expect(trackingLayer.classList.contains('hidden')).toBe(true);
+        expect(primaryBox.classList.contains('hidden')).toBe(true);
+        expect(cancelRafMock).toHaveBeenCalled();
+        expect(guideOverlay.classList.contains('hidden')).toBe(false);
+
+        // 4. Advance to shot #2 (4:3 slot -> width 75%, left 12.5%) & tracking resumes
+        continueBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(parseFloat(guideBox.style.width)).toBeCloseTo(75, 2);
+        expect(parseFloat(guideBox.style.left)).toBeCloseTo(12.5, 2);
+        expect(guideBox.getAttribute('data-slot-aspect')).toBe('1.3333');
+        expect(trackingLayer.getAttribute('data-tracking-state')).toBe('active');
+        expect(trackingLayer.classList.contains('hidden')).toBe(false);
+
+        screen.unmount();
+        expect(cancelRafMock).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

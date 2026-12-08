@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { EFFECT_PRESETS, EFFECT_LIST, getEffect } from '../src/shared/effects.js';
+import {
+  EFFECT_PRESETS,
+  EFFECT_LIST,
+  SELECTABLE_EFFECT_LIST,
+  DEFAULT_SELECTABLE_EFFECT_ID,
+  resolveSelectableEffectId,
+  getEffect
+} from '../src/shared/effects.js';
 import { composeSession } from '../src/shared/composite.js';
 
 describe('Photo Effects (PRD F-27, F-28)', () => {
@@ -90,6 +97,33 @@ describe('Photo Effects (PRD F-27, F-28)', () => {
       expect(getEffect(undefined)).toBe(EFFECT_PRESETS.normal);
       expect(getEffect(123)).toBe(EFFECT_PRESETS.normal);
       expect(getEffect({})).toBe(EFFECT_PRESETS.normal);
+    });
+  });
+
+  describe('Selectable Kiosk Effects (excludes Normal because original is auto-saved)', () => {
+    it('exposes exactly 6 selectable presets and excludes normal', () => {
+      expect(SELECTABLE_EFFECT_LIST).toHaveLength(6);
+      expect(SELECTABLE_EFFECT_LIST.map((p) => p.id)).toEqual([
+        'bw',
+        'sepia',
+        'vintage',
+        'cerah',
+        'hangat',
+        'dingin'
+      ]);
+      expect(SELECTABLE_EFFECT_LIST.some((p) => p.id === 'normal')).toBe(false);
+    });
+
+    it('maps normal, empty, or unknown IDs to DEFAULT_SELECTABLE_EFFECT_ID while preserving valid choices', () => {
+      expect(resolveSelectableEffectId('normal')).toBe(DEFAULT_SELECTABLE_EFFECT_ID);
+      expect(resolveSelectableEffectId('')).toBe(DEFAULT_SELECTABLE_EFFECT_ID);
+      expect(resolveSelectableEffectId(null)).toBe(DEFAULT_SELECTABLE_EFFECT_ID);
+      expect(resolveSelectableEffectId(undefined)).toBe(DEFAULT_SELECTABLE_EFFECT_ID);
+      expect(resolveSelectableEffectId('unknown')).toBe(DEFAULT_SELECTABLE_EFFECT_ID);
+
+      expect(resolveSelectableEffectId('sepia')).toBe('sepia');
+      expect(resolveSelectableEffectId('  CERAH ')).toBe('cerah');
+      expect(resolveSelectableEffectId('bw')).toBe('bw');
     });
   });
 

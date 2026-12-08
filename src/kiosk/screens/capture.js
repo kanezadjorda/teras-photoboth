@@ -6,27 +6,61 @@
  * Unlimited retake per photo before saving to disk.
  * Records short live video clip during countdown for Live Photo template creation.
  * Continue / Selesai saves photo via idempotent API and advances.
- * PRD Reference: F-08, F-09, F-06, F-10, F-25
+ * PRD Reference: F-08, F-09, F-06, F-10, F-25, F-33, F-34
  */
 
 import { cameraService, captureFrame } from '../../shared/camera.js';
 import { TIMEOUTS } from '../../shared/constants.js';
-import { getUniquePhotoCount } from '../../shared/composite.js';
+import {
+  getUniquePhotoCount,
+  getSlotForPhotoIndex,
+  calculateContainFit,
+  calculateCropGuideRect
+} from '../../shared/composite.js';
 import { createCaptureStateMachine, CAPTURE_SUB_STATES } from '../../shared/capture-state.js';
 import { getOptimalVideoMimeType } from '../../shared/video-composer.js';
+import {
+  faceTrackerService,
+  mapDetectionsToBoxes,
+  smoothFaceBoxes,
+  isFaceInsideCrop,
+  DEFAULT_MAX_FACES
+} from '../../shared/face-tracker.js';
 import { api } from '../../shared/api.js';
+
+const FALLBACK_SOURCE_WIDTH = 1920;
+const FALLBACK_SOURCE_HEIGHT = 1080;
+const FACE_DETECT_INTERVAL_MS = 80;
+const FACE_LOST_GRACE_MS = 300;
+
+const FACE_BOX_BASE_CLASS =
+  'hidden absolute rounded-2xl border-[2.5px] transition-[left,top,width,height,border-color] duration-75 pointer-events-none';
+
+const FACE_STATUS_CLASSES = Object.freeze({
+  inside: ['border-[#38BDF8]', 'shadow-[0_0_12px_rgba(56,189,248,0.45)]'],
+  locked: ['border-[#2BB673]', 'shadow-[0_0_14px_rgba(43,182,115,0.55)]'],
+  outside: ['border-[#F59E0B]', 'shadow-[0_0_14px_rgba(245,158,11,0.55)]']
+});
+const ALL_FACE_STATUS_CLASSES = Object.values(FACE_STATUS_CLASSES).flat();
 
 export function createCaptureScreen({
   session = null,
   template,
   countdownSeconds = TIMEOUTS.COUNTDOWN_SECONDS || 3,
   existingPhotos = [],
+  initialMirror = true,
+  faceTracker = faceTrackerService,
   onCaptureComplete,
   // Backward-compatible fallback for legacy calls:
   retakeSlotIndex = undefined
 }) {
   let container = null;
+  let cameraViewport = null;
+  let cameraStage = null;
   let videoElement = null;
+  let cropGuideOverlay = null;
+  let cropGuideBox = null;
+  let faceTrackingLayer = null;
   let previewOverlay = null;
   let previewImage = null;
   let previewText = null;
@@ -40,6 +74,7 @@ export function createCaptureScreen({
 
   let liveActions = null;
   let reviewActions = null;
+  let mirrorBtn = null;
   let triggerBtn = null;
   let retakeBtn = null;
   let continueBtn = null;
@@ -47,14 +82,27 @@ export function createCaptureScreen({
 
   let stream = null;
   let unsubscribeStream = null;
+  let viewportResizeObserver = null;
   let countdownTimer = null;
   let isSaving = false;
+  let isMirrored = Boolean(initialMirror);
+
+  // Face tracking state & reusable DOM element pool
+  let currentCropRect = null;
+  let faceBoxPool = [];
+  let smoothedFaceBoxes = [];
+  let faceTrackingRafId = null;
+  let faceTrackerInitStarted = false;
+  let lastDetectAt = -FACE_DETECT_INTERVAL_MS;
+  let lastFaceSeenAt = 0;
 
   // Live video clip recording per slot
   const slotVideoBlobs = [];
+  const slotVideoMirrors = [];
   let currentMediaRecorder = null;
   let currentRecordedChunks = [];
   let pendingVideoBlob = null;
+  let pendingVideoMirrored = isMirrored;
 
   const totalPhotos = getUniquePhotoCount(template?.slots);
 
@@ -65,10 +113,33 @@ export function createCaptureScreen({
     onComplete: (allPhotos) => {
       cleanupCamera();
       if (typeof onCaptureComplete === 'function') {
-        onCaptureComplete(allPhotos, slotVideoBlobs);
+        onCaptureComplete(allPhotos, slotVideoBlobs, slotVideoMirrors);
       }
     }
   });
+
+  function updateMirrorUI() {
+    if (videoElement) {
+      if (isMirrored) {
+        videoElement.classList.add('scale-x-[-1]');
+      } else {
+        videoElement.classList.remove('scale-x-[-1]');
+      }
+    }
+    if (mirrorBtn) {
+      mirrorBtn.textContent = isMirrored ? 'MIRROR: AKTIF' : 'MIRROR: NONAKTIF';
+      if (typeof mirrorBtn.setAttribute === 'function') {
+        mirrorBtn.setAttribute('aria-pressed', String(isMirrored));
+      }
+    }
+  }
+
+  function handleToggleMirror() {
+    if (stateMachine.getSubState() !== CAPTURE_SUB_STATES.LIVE) return;
+    isMirrored = !isMirrored;
+    clearFaceBoxes();
+    updateMirrorUI();
+  }
 
   function updateHeaderUI() {
     const currentIdx = stateMachine.getCurrentShotIndex();
@@ -135,11 +206,206 @@ export function createCaptureScreen({
     }
   }
 
+  function getActiveSourceDimensions() {
+    const subState = stateMachine.getSubState();
+    if (subState === CAPTURE_SUB_STATES.REVIEWING_SHOT) {
+      if (previewImage?.naturalWidth > 0 && previewImage?.naturalHeight > 0) {
+        return { width: previewImage.naturalWidth, height: previewImage.naturalHeight };
+      }
+    }
+    if (videoElement?.videoWidth > 0 && videoElement?.videoHeight > 0) {
+      return { width: videoElement.videoWidth, height: videoElement.videoHeight };
+    }
+    return { width: FALLBACK_SOURCE_WIDTH, height: FALLBACK_SOURCE_HEIGHT };
+  }
+
+  function createPooledFaceBox() {
+    const boxEl = document.createElement('div');
+    boxEl.className = FACE_BOX_BASE_CLASS;
+    const warningPill = document.createElement('span');
+    warningPill.className =
+      'face-warning-pill hidden absolute -bottom-6 left-1/2 -translate-x-1/2 bg-[#F59E0B] text-[#0A0A0A] font-mono text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 whitespace-nowrap';
+    warningPill.textContent = 'GESER MASUK';
+    boxEl.appendChild(warningPill);
+    return boxEl;
+  }
+
+  function ensureFaceBoxPool() {
+    if (!faceTrackingLayer || faceBoxPool.length > 0 || typeof document === 'undefined') return;
+    for (let i = 0; i < DEFAULT_MAX_FACES; i++) {
+      const boxEl = createPooledFaceBox();
+      faceTrackingLayer.appendChild(boxEl);
+      faceBoxPool.push(boxEl);
+    }
+  }
+
+  function applyFaceBoxStyle(boxEl, box, status) {
+    if (boxEl.style) {
+      boxEl.style.left = `${box.leftPct}%`;
+      boxEl.style.top = `${box.topPct}%`;
+      boxEl.style.width = `${box.widthPct}%`;
+      boxEl.style.height = `${box.heightPct}%`;
+    }
+    boxEl.classList.remove('hidden', ...ALL_FACE_STATUS_CLASSES);
+    boxEl.classList.add(...FACE_STATUS_CLASSES[status]);
+    if (typeof boxEl.setAttribute === 'function') {
+      boxEl.setAttribute('data-face-status', status);
+    }
+    const warningPill = typeof boxEl.querySelector === 'function' ? boxEl.querySelector('.face-warning-pill') : null;
+    if (warningPill?.classList) {
+      if (status === 'outside') warningPill.classList.remove('hidden');
+      else warningPill.classList.add('hidden');
+    }
+  }
+
+  function renderFaceBoxes(boxes) {
+    ensureFaceBoxPool();
+    const subState = stateMachine.getSubState();
+
+    for (let i = 0; i < faceBoxPool.length; i++) {
+      const boxEl = faceBoxPool[i];
+      const box = boxes[i];
+      if (!box) {
+        boxEl.classList.add('hidden');
+        continue;
+      }
+      const inside = isFaceInsideCrop(box, currentCropRect);
+      const status = !inside ? 'outside' : subState === CAPTURE_SUB_STATES.COUNTDOWN ? 'locked' : 'inside';
+      applyFaceBoxStyle(boxEl, box, status);
+    }
+  }
+
+  function clearFaceBoxes() {
+    smoothedFaceBoxes = [];
+    for (const boxEl of faceBoxPool) {
+      boxEl.classList.add('hidden');
+    }
+  }
+
+  function runFaceDetectionStep(now) {
+    const subState = stateMachine.getSubState();
+    if (subState === CAPTURE_SUB_STATES.REVIEWING_SHOT) return;
+    if (!videoElement || videoElement.videoWidth <= 0 || videoElement.videoHeight <= 0) return;
+
+    const detections = faceTracker?.detect ? faceTracker.detect(videoElement, now) : [];
+    const mapped = mapDetectionsToBoxes(detections, {
+      videoWidth: videoElement.videoWidth,
+      videoHeight: videoElement.videoHeight,
+      isMirrored
+    });
+
+    if (mapped.length > 0) {
+      lastFaceSeenAt = now;
+      smoothedFaceBoxes = smoothFaceBoxes(smoothedFaceBoxes, mapped);
+      renderFaceBoxes(smoothedFaceBoxes);
+    } else if (smoothedFaceBoxes.length > 0 && now - lastFaceSeenAt > FACE_LOST_GRACE_MS) {
+      clearFaceBoxes();
+    }
+  }
+
+  function startFaceTrackingLoop() {
+    if (typeof requestAnimationFrame !== 'function' || faceTrackingRafId !== null) return;
+    if (!faceTrackerInitStarted && faceTracker && typeof faceTracker.init === 'function') {
+      faceTrackerInitStarted = true;
+      faceTracker.init().catch((err) => {
+        console.warn('[Capture] Face tracker tidak aktif:', err?.message || err);
+      });
+    }
+
+    const tick = (now) => {
+      if (faceTrackingRafId === null) return;
+      const timestamp = Number.isFinite(now) ? now : Date.now();
+      if (timestamp - lastDetectAt >= FACE_DETECT_INTERVAL_MS) {
+        lastDetectAt = timestamp;
+        runFaceDetectionStep(timestamp);
+      }
+      if (faceTrackingRafId !== null) {
+        faceTrackingRafId = requestAnimationFrame(tick);
+      }
+    };
+
+    lastDetectAt = -FACE_DETECT_INTERVAL_MS;
+    faceTrackingRafId = requestAnimationFrame(tick);
+  }
+
+  function stopFaceTrackingLoop() {
+    if (faceTrackingRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(faceTrackingRafId);
+    }
+    faceTrackingRafId = null;
+  }
+
+  function updateFaceTrackingVisibility() {
+    const subState = stateMachine.getSubState();
+    if (subState === CAPTURE_SUB_STATES.REVIEWING_SHOT) {
+      stopFaceTrackingLoop();
+      clearFaceBoxes();
+      if (faceTrackingLayer) {
+        faceTrackingLayer.classList.add('hidden');
+        if (typeof faceTrackingLayer.setAttribute === 'function') {
+          faceTrackingLayer.setAttribute('data-tracking-state', 'hidden');
+        }
+      }
+      return;
+    }
+
+    if (faceTrackingLayer) {
+      faceTrackingLayer.classList.remove('hidden');
+      if (typeof faceTrackingLayer.setAttribute === 'function') {
+        faceTrackingLayer.setAttribute('data-tracking-state', 'active');
+      }
+    }
+    if (smoothedFaceBoxes.length > 0) {
+      renderFaceBoxes(smoothedFaceBoxes);
+    }
+    startFaceTrackingLoop();
+  }
+
+  function updateCropGuide() {
+    if (!cropGuideOverlay || !cropGuideBox) return;
+
+    const { width: srcWidth, height: srcHeight } = getActiveSourceDimensions();
+
+    // Size #camera-stage to match full camera frame (contain-fit) so overlay coordinates stay 1:1 WYSIWYG
+    const viewportW = cameraViewport?.clientWidth || 0;
+    const viewportH = cameraViewport?.clientHeight || 0;
+    if (cameraStage?.style && viewportW > 0 && viewportH > 0) {
+      const stageFit = calculateContainFit(srcWidth, srcHeight, viewportW, viewportH);
+      if (stageFit) {
+        cameraStage.style.width = `${stageFit.width}px`;
+        cameraStage.style.height = `${stageFit.height}px`;
+      }
+    }
+
+    const activeSlot = getSlotForPhotoIndex(template?.slots, stateMachine.getCurrentShotIndex());
+    const rect = calculateCropGuideRect(srcWidth, srcHeight, activeSlot);
+    currentCropRect = rect;
+
+    if (!rect) {
+      cropGuideOverlay.classList.add('hidden');
+      return;
+    }
+
+    cropGuideOverlay.classList.remove('hidden');
+    if (cropGuideBox.style) {
+      cropGuideBox.style.left = `${rect.leftPct}%`;
+      cropGuideBox.style.top = `${rect.topPct}%`;
+      cropGuideBox.style.width = `${rect.widthPct}%`;
+      cropGuideBox.style.height = `${rect.heightPct}%`;
+    }
+    if (typeof cropGuideBox.setAttribute === 'function') {
+      cropGuideBox.setAttribute('data-slot-aspect', rect.slotAspect.toFixed(4));
+    }
+  }
+
   function syncViewWithSubState() {
     const subState = stateMachine.getSubState();
 
     updateHeaderUI();
+    updateMirrorUI();
     renderThumbnails();
+    updateCropGuide();
+    updateFaceTrackingVisibility();
 
     if (subState === CAPTURE_SUB_STATES.LIVE) {
       if (videoElement) videoElement.classList.remove('hidden');
@@ -151,6 +417,7 @@ export function createCaptureScreen({
 
       if (liveActions) liveActions.classList.remove('hidden');
       if (reviewActions) reviewActions.classList.add('hidden');
+      if (mirrorBtn) mirrorBtn.disabled = false;
       if (triggerBtn) {
         triggerBtn.disabled = false;
         triggerBtn.textContent = 'AMBIL FOTO';
@@ -162,6 +429,7 @@ export function createCaptureScreen({
 
       if (liveActions) liveActions.classList.remove('hidden');
       if (reviewActions) reviewActions.classList.add('hidden');
+      if (mirrorBtn) mirrorBtn.disabled = true;
       if (triggerBtn) triggerBtn.disabled = true;
     } else if (subState === CAPTURE_SUB_STATES.REVIEWING_SHOT) {
       const pending = stateMachine.getPendingShot();
@@ -207,6 +475,7 @@ export function createCaptureScreen({
     // Mulai merekam video klip untuk slot saat ini jika MediaRecorder didukung
     currentRecordedChunks = [];
     pendingVideoBlob = null;
+    pendingVideoMirrored = isMirrored;
     const activeStream = cameraService.getStream();
     if (activeStream && typeof MediaRecorder !== 'undefined') {
       try {
@@ -250,7 +519,7 @@ export function createCaptureScreen({
 
         triggerShutterFlash();
         try {
-          const frameData = captureFrame(videoElement, { mirror: true });
+          const frameData = captureFrame(videoElement, { mirror: isMirrored });
           stateMachine.captureFrame(frameData);
           syncViewWithSubState();
         } catch (err) {
@@ -295,6 +564,7 @@ export function createCaptureScreen({
     const currentShotIndex = stateMachine.getCurrentShotIndex();
     if (pendingVideoBlob) {
       slotVideoBlobs[currentShotIndex] = pendingVideoBlob;
+      slotVideoMirrors[currentShotIndex] = pendingVideoMirrored;
     }
     pendingVideoBlob = null;
     currentRecordedChunks = [];
@@ -398,19 +668,41 @@ export function createCaptureScreen({
       <!-- Main Layout: Viewport (80%) + Thumbnail Sidebar (20%) -->
       <div class="flex-1 flex flex-col lg:flex-row gap-4 items-center justify-center my-auto min-h-0 py-1 sm:py-2 w-full">
         <!-- Live Camera Viewport (80% / Dominant) -->
-        <div class="relative w-full lg:flex-1 h-[42vh] sm:h-[50vh] md:h-[58vh] lg:h-[65vh] xl:h-[72vh] border border-[#0A0A0A] bg-[#0A0A0A] flex items-center justify-center overflow-hidden shrink-0">
-          <video id="camera-video" autoplay playsinline muted class="w-full h-full object-cover scale-x-[-1]"></video>
-          <img id="preview-image" alt="Pratinjau Foto" class="hidden w-full h-full object-cover scale-x-[-1]" />
+        <div id="camera-viewport" class="relative w-full lg:flex-1 h-[42vh] sm:h-[50vh] md:h-[58vh] lg:h-[65vh] xl:h-[72vh] border border-[#0A0A0A] bg-[#0A0A0A] flex items-center justify-center overflow-hidden shrink-0">
+          <!-- Stage matched to full camera aspect ratio so crop guide stays 1:1 WYSIWYG (PRD F-34) -->
+          <div id="camera-stage" class="relative w-full h-full flex items-center justify-center overflow-hidden">
+            <video id="camera-video" autoplay playsinline muted class="w-full h-full object-contain ${isMirrored ? 'scale-x-[-1]' : ''}"></video>
+            <img id="preview-image" alt="Pratinjau Foto" class="hidden w-full h-full object-contain" />
+
+            <!-- Dynamic Slot Crop Guide (PRD F-34) -->
+            <div id="crop-guide-overlay" class="absolute inset-0 pointer-events-none z-10 overflow-hidden">
+              <div id="crop-guide-box" class="absolute border border-white/80 shadow-[0_0_0_9999px_rgba(10,10,10,0.58)] transition-[left,top,width,height] duration-150">
+                <!-- 4 StudioBlank Corner Brackets -->
+                <span class="absolute -top-px -left-px w-5 h-5 border-t-[3px] border-l-[3px] border-white"></span>
+                <span class="absolute -top-px -right-px w-5 h-5 border-t-[3px] border-r-[3px] border-white"></span>
+                <span class="absolute -bottom-px -left-px w-5 h-5 border-b-[3px] border-l-[3px] border-white"></span>
+                <span class="absolute -bottom-px -right-px w-5 h-5 border-b-[3px] border-r-[3px] border-white"></span>
+
+                <!-- Top Label Badge (stays unmirrored) -->
+                <div class="absolute top-2.5 left-1/2 -translate-x-1/2 bg-[#0A0A0A]/75 border border-white/30 px-2.5 py-0.5 whitespace-nowrap">
+                  <span class="font-mono text-[10px] sm:text-xs tracking-[0.15em] uppercase text-white/95">AREA CETAK</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Real-time Offline Multi-Face Detection AF Layer (PRD F-34, stays unmirrored) -->
+            <div id="face-tracking-layer" data-tracking-state="idle" class="absolute inset-0 pointer-events-none z-[15] overflow-hidden"></div>
+          </div>
 
           <!-- Semi-transparent overlay during review -->
-          <div id="preview-overlay" class="hidden absolute inset-0 bg-[#0A0A0A]/40 flex items-center justify-center pointer-events-none">
+          <div id="preview-overlay" class="hidden absolute inset-0 bg-[#0A0A0A]/40 flex items-center justify-center pointer-events-none z-20">
             <span id="preview-text" class="font-headline text-base sm:text-xl text-[#FAFAFA] tracking-wider uppercase bg-[#0A0A0A]/80 px-4 py-2 border border-[#FAFAFA]">
               PRATINJAU HASIL FOTO
             </span>
           </div>
 
           <!-- Countdown Overlay (3-2-1) -->
-          <div id="countdown-overlay" class="hidden absolute inset-0 bg-[#0A0A0A]/30 flex items-center justify-center pointer-events-none">
+          <div id="countdown-overlay" class="hidden absolute inset-0 bg-[#0A0A0A]/30 flex items-center justify-center pointer-events-none z-30">
             <span id="countdown-number" class="font-headline text-7xl sm:text-9xl lg:text-[144px] text-white font-bold select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] animate-pulse">
               3
             </span>
@@ -438,8 +730,11 @@ export function createCaptureScreen({
           </div>
 
           <!-- Actions: Live State -->
-          <div id="live-actions" class="flex items-center gap-3 w-full md:w-auto">
-            <button id="btn-trigger-photo" class="btn-sb-primary btn-kiosk min-h-[64px] px-8 sm:px-12 text-sm md:text-base font-mono uppercase tracking-wider font-semibold w-full md:w-auto cursor-pointer">
+          <div id="live-actions" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full md:w-auto">
+            <button id="btn-toggle-mirror" type="button" aria-pressed="${isMirrored}" class="btn-sb-secondary btn-kiosk min-h-[64px] px-5 sm:px-6 text-xs sm:text-sm font-mono uppercase tracking-wider font-semibold cursor-pointer">
+              ${isMirrored ? 'MIRROR: AKTIF' : 'MIRROR: NONAKTIF'}
+            </button>
+            <button id="btn-trigger-photo" class="btn-sb-primary btn-kiosk min-h-[64px] px-8 sm:px-12 text-sm md:text-base font-mono uppercase tracking-wider font-semibold flex-1 md:flex-initial cursor-pointer">
               AMBIL FOTO
             </button>
           </div>
@@ -459,7 +754,12 @@ export function createCaptureScreen({
 
     parent.appendChild(container);
 
+    cameraViewport = container.querySelector('#camera-viewport');
+    cameraStage = container.querySelector('#camera-stage');
     videoElement = container.querySelector('#camera-video');
+    cropGuideOverlay = container.querySelector('#crop-guide-overlay');
+    cropGuideBox = container.querySelector('#crop-guide-box');
+    faceTrackingLayer = container.querySelector('#face-tracking-layer');
     previewImage = container.querySelector('#preview-image');
     previewOverlay = container.querySelector('#preview-overlay');
     previewText = container.querySelector('#preview-text');
@@ -473,11 +773,28 @@ export function createCaptureScreen({
 
     liveActions = container.querySelector('#live-actions');
     reviewActions = container.querySelector('#review-actions');
+    mirrorBtn = container.querySelector('#btn-toggle-mirror');
     triggerBtn = container.querySelector('#btn-trigger-photo');
     retakeBtn = container.querySelector('#btn-retake-photo');
     continueBtn = container.querySelector('#btn-continue-photo');
     thumbnailTray = container.querySelector('#thumbnail-tray');
 
+    if (videoElement && typeof videoElement.addEventListener === 'function') {
+      videoElement.addEventListener('loadedmetadata', updateCropGuide);
+    }
+    if (previewImage && typeof previewImage.addEventListener === 'function') {
+      previewImage.addEventListener('load', updateCropGuide);
+    }
+    if (typeof ResizeObserver !== 'undefined' && cameraViewport) {
+      viewportResizeObserver = new ResizeObserver(updateCropGuide);
+      viewportResizeObserver.observe(cameraViewport);
+    } else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', updateCropGuide);
+    }
+
+    if (mirrorBtn) {
+      mirrorBtn.addEventListener('click', handleToggleMirror);
+    }
     if (triggerBtn) {
       triggerBtn.addEventListener('click', startCountdown);
     }
@@ -493,7 +810,22 @@ export function createCaptureScreen({
   }
 
   function unmount() {
+    stopFaceTrackingLoop();
+    clearFaceBoxes();
     cleanupCamera();
+    if (viewportResizeObserver) {
+      viewportResizeObserver.disconnect();
+      viewportResizeObserver = null;
+    } else if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('resize', updateCropGuide);
+    }
+    if (videoElement && typeof videoElement.removeEventListener === 'function') {
+      videoElement.removeEventListener('loadedmetadata', updateCropGuide);
+    }
+    if (previewImage && typeof previewImage.removeEventListener === 'function') {
+      previewImage.removeEventListener('load', updateCropGuide);
+    }
+    if (mirrorBtn) mirrorBtn.removeEventListener('click', handleToggleMirror);
     if (triggerBtn) triggerBtn.removeEventListener('click', startCountdown);
     if (retakeBtn) retakeBtn.removeEventListener('click', handleRetake);
     if (continueBtn) continueBtn.removeEventListener('click', handleContinue);
@@ -502,8 +834,15 @@ export function createCaptureScreen({
       container.parentNode.removeChild(container);
     }
     container = null;
+    cameraViewport = null;
+    cameraStage = null;
     videoElement = null;
+    cropGuideOverlay = null;
+    cropGuideBox = null;
+    faceTrackingLayer = null;
+    faceBoxPool = [];
     previewImage = null;
+    mirrorBtn = null;
     triggerBtn = null;
     retakeBtn = null;
     continueBtn = null;

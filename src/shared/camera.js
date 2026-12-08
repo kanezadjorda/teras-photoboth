@@ -1,11 +1,36 @@
 /**
  * Camera Service
  * Handles camera detection, live stream acquisition, and frame capturing.
- * PRD Reference: F-08, F-09
+ * PRD Reference: F-08, F-09, F-33
  */
+
+import { DEFAULTS } from './constants.js';
 
 // Keywords that typically denote built-in/internal laptop webcams
 const INTERNAL_KEYWORDS = ['integrated', 'built-in', 'internal', 'facetime', 'bawaan'];
+
+/**
+ * Normalizes camera_mirror setting value (from SQLite/API/boolean) into a strict boolean.
+ * PRD Reference: F-33
+ * @param {string|number|boolean|null|undefined} value
+ * @param {boolean} [fallback=DEFAULTS.CAMERA_MIRROR]
+ * @returns {boolean}
+ */
+export function parseMirrorSetting(value, fallback = DEFAULTS.CAMERA_MIRROR) {
+  if (value === undefined || value === null || value === '') {
+    return Boolean(fallback);
+  }
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === '0' || normalized === 'false' || normalized === 'off' || normalized === 'no') {
+    return false;
+  }
+  if (normalized === '1' || normalized === 'true' || normalized === 'on' || normalized === 'yes') {
+    return true;
+  }
+  return Boolean(fallback);
+}
 
 /**
  * Lists all available video input devices with external/internal classification.

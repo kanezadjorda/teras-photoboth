@@ -15,6 +15,8 @@ export default defineConfig({
     proxy: {
       '^/s/': 'http://localhost:3000',
       '/photos': 'http://localhost:3000',
+      '/templates': 'http://localhost:3000',
+      '/models': 'http://localhost:3000',
       '/api': 'http://localhost:3000',
       '/config.js': 'http://localhost:3000'
     }

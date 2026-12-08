@@ -25,7 +25,9 @@ export const PAYMENT_STATES = Object.freeze({
   MENUNGGU: 'menunggu',
   LUNAS: 'lunas',
   GAGAL: 'gagal',
-  BATAL: 'batal'
+  BATAL: 'batal',
+  EVENT_PACKAGE: 'paket_event',
+  PAKET_EVENT: 'paket_event'
 });
 
 export const CANVAS_SPECS = Object.freeze({
@@ -40,7 +42,8 @@ export const TIMEOUTS = Object.freeze({
   PAYMENT_POLL_INTERVAL_MS: 2500, // Poll every 2-3 seconds
   COUNTDOWN_SECONDS: 3, // 3-2-1 photo countdown
   DONE_SCREEN_SECONDS: 20, // Auto return to welcome
-  IDLE_TIMEOUT_SECONDS: 60 // 60s idle timeout for instructions, template, review (PRD F-29)
+  IDLE_TIMEOUT_SECONDS: 60, // 60s idle timeout on instructions screen before payment (PRD F-29)
+  IDLE_WARNING_SECONDS: 10 // Countdown warning shown during last 10s of idle timeout
 });
 
 export const DEFAULTS = Object.freeze({
@@ -49,7 +52,8 @@ export const DEFAULTS = Object.freeze({
   ADMIN_PIN: '1234',
   SERVER_PORT: 3000,
   CLIENT_PORT: 5173,
-  MAX_RETAKES_PER_SLOT: 1
+  MAX_RETAKES_PER_SLOT: 1,
+  CAMERA_MIRROR: true
 });
 
 export const ADMIN_ROUTES = Object.freeze({
@@ -57,6 +61,16 @@ export const ADMIN_ROUTES = Object.freeze({
   EVENTS: 'event',
   REPORTS: 'laporan',
   TEMPLATES: 'template',
+  ADDONS: 'addon',
   SETTINGS: 'pengaturan'
+});
+
+export const REPORT_PAGINATION = Object.freeze({
+  DEFAULT_PAGE: 1,
+  DEFAULT_LIMIT: 15,
+  LIMIT_OPTIONS: Object.freeze([15, 25, 50]),
+  MAX_LIMIT: 100,
+  SEARCH_DEBOUNCE_MS: 250,
+  REFRESH_DEBOUNCE_MS: 300
 });
 

@@ -4,15 +4,12 @@
  * PRD Reference: F-06, F-23
  */
 
-import { api } from '../../shared/api.js';
+import { api, getTemplateUrl } from '../../shared/api.js';
 import { getUniquePhotoCount } from '../../shared/composite.js';
-import { createIdleTimer } from '../../shared/ui.js';
-import { TIMEOUTS } from '../../shared/constants.js';
 
-export function createChooseTemplateScreen({ onSelectTemplate, onTimeout }) {
+export function createChooseTemplateScreen({ onSelectTemplate }) {
   let container = null;
   let gridContainer = null;
-  let idleTimer = null;
 
   async function loadTemplates() {
     if (!gridContainer) return;
@@ -56,7 +53,7 @@ export function createChooseTemplateScreen({ onSelectTemplate, onTimeout }) {
 
             <!-- Thumbnail Preview: StudioBlank clean image container -->
             <div class="aspect-[2/3] bg-[#FAFAFA] border border-[#E5E5E5] overflow-hidden flex items-center justify-center p-2.5 sm:p-3 group-hover:border-[#0A0A0A] transition-colors duration-150">
-              <img src="/templates/${tpl.file_png}" alt="${tpl.nama}" class="w-full h-full object-contain" />
+              <img src="${getTemplateUrl(tpl.file_png)}" alt="${tpl.nama}" class="w-full h-full object-contain" />
             </div>
           </div>
 
@@ -150,25 +147,9 @@ export function createChooseTemplateScreen({ onSelectTemplate, onTimeout }) {
 
     gridContainer = container.querySelector('#templates-grid');
     loadTemplates();
-
-    // Start 60s idle timeout (PRD F-29)
-    idleTimer = createIdleTimer({
-      timeoutSeconds: TIMEOUTS.IDLE_TIMEOUT_SECONDS || 60,
-      onTimeout: () => {
-        console.warn('[ChooseTemplate] Tidak ada aktivitas selama 60 detik. Membatalkan sesi & kembali ke awal.');
-        if (typeof onTimeout === 'function') {
-          onTimeout();
-        }
-      }
-    });
-    idleTimer.start();
   }
 
   function unmount() {
-    if (idleTimer) {
-      idleTimer.stop();
-      idleTimer = null;
-    }
     if (container && container.parentNode) {
       container.parentNode.removeChild(container);
     }

@@ -7,15 +7,20 @@
  *   3. Raw photos filtered
  *   4. Animated GIF from raw shots
  *   5. Live Video Template (2-3s animated template)
- * PRD Reference: F-11, F-17, F-27, F-28, F-29
+ * PRD Reference: F-11, F-17, F-27, F-28
  */
 
 import { composeSession, loadImage } from '../../shared/composite.js';
-import { EFFECT_LIST, getEffect } from '../../shared/effects.js';
-import { CANVAS_SPECS, TIMEOUTS } from '../../shared/constants.js';
-import { preventDoubleClick, createIdleTimer } from '../../shared/ui.js';
+import {
+  SELECTABLE_EFFECT_LIST,
+  resolveSelectableEffectId,
+  getEffect
+} from '../../shared/effects.js';
+import { CANVAS_SPECS } from '../../shared/constants.js';
+import { preventDoubleClick } from '../../shared/ui.js';
 import { createGifFromImages } from '../../shared/gif.js';
 import { composeTemplateLiveVideo } from '../../shared/video-composer.js';
+import { getTemplateUrl } from '../../shared/api.js';
 
 /**
  * Applies a CSS filter to an image element and exports as JPEG data URL.
@@ -39,17 +44,16 @@ export function createReviewScreen({
   template,
   photos = [],
   slotVideos = [],
+  slotVideoMirrors = [],
   initialEffectId = 'normal',
-  onConfirm,
-  onTimeout
+  onConfirm
 }) {
   let container = null;
   let canvasContainer = null;
   let effectsContainer = null;
   let confirmBtn = null;
   let compositeCanvas = null;
-  let idleTimer = null;
-  let selectedEffectId = initialEffectId || 'normal';
+  let selectedEffectId = resolveSelectableEffectId(initialEffectId);
 
   // Cached template overlay image
   let cachedTemplateImg = null;
@@ -57,7 +61,7 @@ export function createReviewScreen({
 
   async function preloadAssets() {
     if (template?.file_png && !cachedTemplateImg) {
-      cachedTemplateImg = await loadImage(`/templates/${template.file_png}`).catch((err) => {
+      cachedTemplateImg = await loadImage(getTemplateUrl(template.file_png)).catch((err) => {
         console.warn('[Review] Gagal memuat overlay PNG template:', err);
         return null;
       });
@@ -114,7 +118,7 @@ export function createReviewScreen({
 
     const samplePhotoSrc = photos[0] || '';
 
-    EFFECT_LIST.forEach((preset) => {
+    SELECTABLE_EFFECT_LIST.forEach((preset) => {
       const isSelected = preset.id === selectedEffectId;
       const chip = document.createElement('button');
       chip.type = 'button';
@@ -184,7 +188,7 @@ export function createReviewScreen({
               <h3 class="font-headline text-sm sm:text-base font-semibold uppercase text-[#0A0A0A]">
                 PILIH PRESET EFEK
               </h3>
-              <span class="font-mono text-xs text-[#71717A] uppercase tracking-wider shrink-0">7 PILIHAN</span>
+              <span class="font-mono text-xs text-[#71717A] uppercase tracking-wider shrink-0">${SELECTABLE_EFFECT_LIST.length} PILIHAN</span>
             </div>
             <div id="effects-selection-tray" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:flex lg:flex-col gap-2.5 lg:max-h-[400px] lg:overflow-y-auto pr-1"></div>
           </div>
@@ -194,7 +198,7 @@ export function createReviewScreen({
       <!-- Footer Action -->
       <div class="mt-6 pt-4 border-t border-[#D4D4D8] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4">
         <div class="font-mono text-xs text-[#71717A] text-center md:text-left">
-          PASTIKAN EFEK WARNA SUDAH PAS SEBELUM MENCETAK.
+          FOTO WARNA ASLI OTOMATIS TERSIMPAN DI GALERI &bull; PILIH EFEK UNTUK CETAKAN & GALERI.
         </div>
         <button id="btn-confirm-print" class="btn-sb-primary btn-kiosk min-h-[64px] px-8 sm:px-12 text-sm md:text-base font-mono uppercase tracking-wider font-semibold w-full md:w-auto cursor-pointer">
           LANJUT & CETAK FOTO &rarr;
@@ -270,7 +274,8 @@ export function createReviewScreen({
             const liveRes = await composeTemplateLiveVideo({
               template,
               templateImage: cachedTemplateImg,
-              slotVideos: validVideos,
+              slotVideos,
+              slotMirrors: slotVideoMirrors,
               filter: currentEffect.filter,
               durationMs: 3000,
               fps: 30
@@ -298,25 +303,9 @@ export function createReviewScreen({
 
     renderEffectChips();
     generateCompositePreview();
-
-    // Start 60s idle timeout (PRD F-29)
-    idleTimer = createIdleTimer({
-      timeoutSeconds: TIMEOUTS.IDLE_TIMEOUT_SECONDS || 60,
-      onTimeout: () => {
-        console.warn('[Review] Tidak ada aktivitas selama 60 detik. Membatalkan sesi & kembali ke awal.');
-        if (typeof onTimeout === 'function') {
-          onTimeout();
-        }
-      }
-    });
-    idleTimer.start();
   }
 
   function unmount() {
-    if (idleTimer) {
-      idleTimer.stop();
-      idleTimer = null;
-    }
     if (container && container.parentNode) {
       container.parentNode.removeChild(container);
     }

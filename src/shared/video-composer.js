@@ -100,11 +100,28 @@ export async function blobToDataUrl(blob) {
 }
 
 /**
+ * Resolves whether a given slot photo index should be mirrored in Live Video composition.
+ * PRD Reference: F-33
+ * @param {Array<boolean>|null|undefined} slotMirrors
+ * @param {number} photoIdx
+ * @param {boolean} [defaultMirror=true]
+ * @returns {boolean}
+ */
+export function resolveSlotMirror(slotMirrors, photoIdx, defaultMirror = true) {
+  if (Array.isArray(slotMirrors) && photoIdx >= 0 && photoIdx < slotMirrors.length && slotMirrors[photoIdx] !== undefined) {
+    return Boolean(slotMirrors[photoIdx]);
+  }
+  return Boolean(defaultMirror);
+}
+
+/**
  * Composites multiple slot video clips into an animated template video.
  * @param {object} options
  * @param {object} options.template - Template configuration containing slots
  * @param {HTMLImageElement|ImageBitmap|HTMLCanvasElement} [options.templateImage] - Preloaded template PNG overlay
  * @param {Array<Blob|string>} options.slotVideos - Array of video clips per slot index
+ * @param {Array<boolean>|null} [options.slotMirrors=null] - Per-slot horizontal mirror flags (PRD F-33)
+ * @param {boolean} [options.mirror=true] - Fallback mirror flag when slotMirrors is omitted
  * @param {string} [options.filter='none'] - CSS filter string (e.g. from effects.js)
  * @param {number} [options.durationMs=3000] - Duration of output video in milliseconds
  * @param {number} [options.fps=30] - Recording frame rate
@@ -116,6 +133,8 @@ export async function composeTemplateLiveVideo({
   template,
   templateImage = null,
   slotVideos = [],
+  slotMirrors = null,
+  mirror = true,
   filter = 'none',
   durationMs = 3000,
   fps = 30,
@@ -217,7 +236,13 @@ export async function composeTemplateLiveVideo({
         ctx.rect(sxPos, syPos, sWidth, sHeight);
         ctx.clip();
 
-        ctx.drawImage(video, sx, sy, sw, sh, sxPos, syPos, sWidth, sHeight);
+        if (resolveSlotMirror(slotMirrors, photoIdx, mirror)) {
+          ctx.translate(sxPos + sWidth, syPos);
+          ctx.scale(-1, 1);
+          ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sWidth, sHeight);
+        } else {
+          ctx.drawImage(video, sx, sy, sw, sh, sxPos, syPos, sWidth, sHeight);
+        }
         ctx.restore();
       } else {
         ctx.fillStyle = '#E5E5E5';

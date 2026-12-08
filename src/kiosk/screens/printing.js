@@ -3,18 +3,20 @@
  * Merender layout print CSS @page dan mengirim instruksi cetak senyap
  */
 
+import { printPhoto } from '../../shared/print.js';
+
 export function createPrintingScreen({
   compositeUrl,
   copies = 1,
   onPrinted
 }) {
   let isMounted = false;
-  let printContainer = null;
   let printTimeout = null;
 
   return {
     mount(container) {
       isMounted = true;
+      const validCopies = Math.max(1, parseInt(copies, 10) || 1);
 
       // 1. Render UI Kiosk StudioBlank
       container.innerHTML = `
@@ -50,7 +52,7 @@ export function createPrintingScreen({
             <!-- Indikator Jumlah Salinan -->
             <div class="w-full border border-[#E5E5E5] p-3 mb-6 flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-[#0A0A0A] bg-[#FAFAFA]">
               <span class="font-medium uppercase text-[#737373]">JUMLAH SALINAN:</span>
-              <span class="bg-[#0A0A0A] text-[#FAFAFA] font-medium px-2.5 py-1 text-xs">${copies} LEMBAR</span>
+              <span class="bg-[#0A0A0A] text-[#FAFAFA] font-medium px-2.5 py-1 text-xs">${validCopies} LEMBAR</span>
             </div>
 
             <!-- Minimal Loading Bar -->
@@ -65,52 +67,17 @@ export function createPrintingScreen({
         </div>
       `;
 
-      // 2. Siapkan elemen cetak off-screen di body untuk @media print
-      // Hapus jika sebelumnya ada container sisa
-      const existingContainer = document.getElementById('photobooth-print-container');
-      if (existingContainer) {
-        existingContainer.remove();
-      }
-
-      printContainer = document.createElement('div');
-      printContainer.id = 'photobooth-print-container';
-
-      // Render sebanyak jumlah copies (N lembar)
-      const validCopies = Math.max(1, parseInt(copies, 10) || 1);
-      let pagesHtml = '';
-      for (let i = 0; i < validCopies; i++) {
-        pagesHtml += `
-          <div class="print-page">
-            <img src="${compositeUrl}" alt="Cetak Salinan ${i + 1}" />
-          </div>
-        `;
-      }
-      printContainer.innerHTML = pagesHtml;
-      document.body.appendChild(printContainer);
-
-      // 3. Jalankan silent print setelah memberi waktu browser merender gambar
+      // 2. Jalankan silent print menggunakan helper terpadu printPhoto
       printTimeout = setTimeout(async () => {
         if (!isMounted) return;
 
         try {
-          console.log(`[Printing] Memulai pencetakan ${validCopies} salinan...`);
-
-          if (window.photobooth?.printSilent) {
-            const selectedPrinter = typeof localStorage !== 'undefined' ? localStorage.getItem('selected_printer_name') : null;
-            const printResult = await window.photobooth.printSilent({
-              copies: validCopies,
-              deviceName: selectedPrinter || undefined,
-              margins: { marginType: 'none' },
-              pageSize: { width: 101600, height: 152400 },
-              color: true,
-              printBackground: true
-            });
-            console.log('[Printing] Hasil silent print Electron:', printResult);
-          } else {
-            // Fallback mode browser web
-            console.log('[Printing] Fallback ke window.print()...');
-            window.print();
-          }
+          console.log(`[Printing] Memulai pencetakan ${validCopies} salinan via printPhoto...`);
+          const printRes = await printPhoto({
+            compositeUrl,
+            copies: validCopies
+          });
+          console.log('[Printing] Hasil printPhoto:', printRes);
         } catch (err) {
           console.error('[Printing] Error saat memanggil print:', err);
         }
@@ -121,17 +88,13 @@ export function createPrintingScreen({
             onPrinted();
           }
         }, 2000);
-      }, 800);
+      }, 500);
     },
 
     unmount() {
       isMounted = false;
       if (printTimeout) {
         clearTimeout(printTimeout);
-      }
-      if (printContainer && printContainer.parentNode) {
-        printContainer.remove();
-        printContainer = null;
       }
     }
   };

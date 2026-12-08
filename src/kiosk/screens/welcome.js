@@ -1,19 +1,31 @@
 /**
  * Welcome Screen for Kiosk (RawBlock Design System)
- * Customer entry point with live camera preview background (F-24)
+ * Customer entry point with live camera preview background (F-24, F-33)
  * Reusable camera stream via cameraService (F-25)
  */
 
-import { cameraService } from '../../shared/camera.js';
+import { cameraService, parseMirrorSetting } from '../../shared/camera.js';
+import { SERVER_ORIGIN } from '../../shared/api.js';
 import { preventDoubleClick } from '../../shared/ui.js';
 
-export function createWelcomeScreen({ onStart }) {
+export function createWelcomeScreen({ onStart, mirror = true }) {
   let container = null;
   let startBtn = null;
   let clickHandler = null;
   let videoBg = null;
   let fallbackBg = null;
   let unsubscribeStream = null;
+  let sseSource = null;
+  let isMirrored = Boolean(mirror);
+
+  function applyVideoMirror() {
+    if (!videoBg) return;
+    if (isMirrored) {
+      videoBg.classList.add('scale-x-[-1]');
+    } else {
+      videoBg.classList.remove('scale-x-[-1]');
+    }
+  }
 
   async function attachCameraStream() {
     try {
@@ -42,13 +54,13 @@ export function createWelcomeScreen({ onStart }) {
     container.className = 'relative w-full h-full min-h-screen flex items-center justify-center overflow-hidden select-none';
 
     container.innerHTML = `
-      <!-- Video Background Live Kamera (PRD F-24) -->
+      <!-- Video Background Live Kamera (PRD F-24, F-33) -->
       <video
         id="welcome-video-bg"
         autoplay
         playsinline
         muted
-        class="absolute inset-0 w-full h-full object-cover transform scale-x-[-1] z-0 hidden"
+        class="absolute inset-0 w-full h-full object-cover transform ${isMirrored ? 'scale-x-[-1]' : ''} z-0 hidden"
       ></video>
 
       <!-- Fallback Visual Statis jika kamera tidak tersedia / error (PRD F-24) -->
@@ -124,11 +136,36 @@ export function createWelcomeScreen({ onStart }) {
       }
     });
 
+    // Subscribe to settings updates via SSE so Admin default mirror changes reflect immediately (F-33)
+    if (typeof EventSource !== 'undefined') {
+      try {
+        sseSource = new EventSource(`${SERVER_ORIGIN}/api/sse`);
+        sseSource.addEventListener('settings_updated', (event) => {
+          try {
+            const payload = JSON.parse(event.data || '{}');
+            if (payload.camera_mirror !== undefined) {
+              isMirrored = parseMirrorSetting(payload.camera_mirror, true);
+              applyVideoMirror();
+            }
+          } catch {
+            // ignore malformed SSE payload
+          }
+        });
+      } catch (err) {
+        console.warn('[Welcome] SSE tidak tersedia untuk sinkronisasi mirror:', err.message);
+      }
+    }
+
+    applyVideoMirror();
     // Inisialisasi kamera (stream singleton)
     attachCameraStream();
   }
 
   function unmount() {
+    if (sseSource) {
+      sseSource.close();
+      sseSource = null;
+    }
     if (unsubscribeStream) {
       unsubscribeStream();
       unsubscribeStream = null;

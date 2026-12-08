@@ -1,3 +1,7 @@
+import { formatRupiah } from '../shared/ui.js';
+
+export { formatRupiah };
+
 /**
  * Renders the standard page header used at the top of every admin menu.
  * @param {{ title: string, description: string, actionsHtml?: string }} options
@@ -14,7 +18,4 @@ export function pageHeader({ title, description, actionsHtml = '' }) {
   `;
 }
 
-export function formatRupiah(amount) {
-  return `RP ${Number(amount || 0).toLocaleString('id-ID')}`;
-}
 

@@ -47,6 +47,32 @@ export const EFFECT_PRESETS = Object.freeze({
 export const EFFECT_LIST = Object.freeze(Object.values(EFFECT_PRESETS));
 
 /**
+ * Customer-selectable effect presets on the Kiosk Review screen (excludes 'normal'
+ * because original/unfiltered photos and compositeOriginal are always saved automatically).
+ * PRD Reference: F-27, F-28
+ */
+export const SELECTABLE_EFFECT_LIST = Object.freeze(
+  EFFECT_LIST.filter((preset) => preset.id !== 'normal')
+);
+
+export const DEFAULT_SELECTABLE_EFFECT_ID = SELECTABLE_EFFECT_LIST[0].id;
+
+/**
+ * Resolves an effect ID to a valid customer-selectable preset ID (never 'normal').
+ * Falls back to DEFAULT_SELECTABLE_EFFECT_ID when empty, 'normal', or unknown.
+ * @param {string} id
+ * @returns {string}
+ */
+export function resolveSelectableEffectId(id) {
+  if (!id || typeof id !== 'string') {
+    return DEFAULT_SELECTABLE_EFFECT_ID;
+  }
+  const normalized = id.toLowerCase().trim();
+  const match = SELECTABLE_EFFECT_LIST.find((preset) => preset.id === normalized);
+  return match ? match.id : DEFAULT_SELECTABLE_EFFECT_ID;
+}
+
+/**
  * Retrieves an effect preset by its ID, with automatic fallback to 'normal'
  * for unknown, null, or invalid IDs.
  * @param {string} id

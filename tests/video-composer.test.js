@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { getOptimalVideoMimeType, blobToDataUrl, loadVideoElement } from '../src/shared/video-composer.js';
+import {
+  getOptimalVideoMimeType,
+  blobToDataUrl,
+  loadVideoElement,
+  resolveSlotMirror
+} from '../src/shared/video-composer.js';
 
 describe('Video Composer Helpers (PRD Multi-Variant)', () => {
   it('returns webm fallback when MediaRecorder is undefined', () => {
@@ -80,5 +85,13 @@ describe('Video Composer Helpers (PRD Multi-Variant)', () => {
         globalThis.URL.createObjectURL = originalCreateObjectURL;
       }
     }
+  });
+
+  it('resolves per-slot mirror flags with fallback default (PRD F-33)', () => {
+    expect(resolveSlotMirror([true, false, true], 0, false)).toBe(true);
+    expect(resolveSlotMirror([true, false, true], 1, true)).toBe(false);
+    expect(resolveSlotMirror([true], 2, false)).toBe(false);
+    expect(resolveSlotMirror(null, 0, true)).toBe(true);
+    expect(resolveSlotMirror(undefined, 0, false)).toBe(false);
   });
 });

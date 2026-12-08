@@ -160,6 +160,7 @@ describe('Midtrans Payment Gateway Logic', () => {
       // 1. Sandbox mode
       process.env.MIDTRANS_ENV = 'sandbox';
       process.env.MIDTRANS_IS_PRODUCTION = 'false';
+      delete process.env.MIDTRANS_SERVER_KEY;
 
       const sbxSessionId = `sess_sbx_${Date.now()}`;
       testSessions.push(sbxSessionId);
@@ -189,6 +190,7 @@ describe('Midtrans Payment Gateway Logic', () => {
 
       // 2. Production mode -> URLs must NOT be exposed in API response
       process.env.MIDTRANS_ENV = 'production';
+      delete process.env.MIDTRANS_SERVER_KEY;
       const prodSessionId = `sess_prod_${Date.now()}`;
       testSessions.push(prodSessionId);
       db.prepare('INSERT INTO sessions (id, template_id, status, dibuat_pada) VALUES (?, NULL, ?, ?)')

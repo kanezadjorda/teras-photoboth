@@ -35,6 +35,8 @@ export function initDb() {
       nama TEXT NOT NULL,
       folder_path TEXT NOT NULL,
       aktif INTEGER NOT NULL DEFAULT 0,
+      mode_paket INTEGER NOT NULL DEFAULT 1,
+      gunakan_addon INTEGER NOT NULL DEFAULT 0,
       dibuat_pada TEXT NOT NULL
     );
 
@@ -94,11 +96,61 @@ export function initDb() {
       FOREIGN KEY(session_id) REFERENCES sessions(id)
     );
 
+    CREATE TABLE IF NOT EXISTS addons (
+      id TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      tipe TEXT NOT NULL DEFAULT 'extra_print',
+      harga_satuan INTEGER NOT NULL,
+      max_kuota INTEGER NOT NULL DEFAULT 5,
+      aktif INTEGER NOT NULL DEFAULT 1,
+      urutan INTEGER NOT NULL DEFAULT 0,
+      dibuat_pada TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS session_addons (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      addon_id TEXT NOT NULL,
+      jumlah INTEGER NOT NULL DEFAULT 1,
+      total_harga INTEGER NOT NULL,
+      payment_id TEXT,
+      status TEXT NOT NULL,
+      dibuat_pada TEXT NOT NULL,
+      FOREIGN KEY(session_id) REFERENCES sessions(id),
+      FOREIGN KEY(addon_id) REFERENCES addons(id),
+      FOREIGN KEY(payment_id) REFERENCES payments(id)
+    );
+
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
   `);
+
+  // Safe migration for existing events table (mode_paket, gunakan_addon columns)
+  const ensureEventColumn = (col, alterSql, onAdded) => {
+    const cols = db.prepare('PRAGMA table_info(events)').all().map((c) => c.name);
+    if (cols.includes(col)) return;
+    try {
+      db.exec(alterSql);
+      onAdded?.();
+    } catch (err) {
+      if (!String(err.message).includes('duplicate column name')) {
+        throw err;
+      }
+    }
+  };
+
+  ensureEventColumn(
+    'mode_paket',
+    'ALTER TABLE events ADD COLUMN mode_paket INTEGER NOT NULL DEFAULT 1',
+    () => db.prepare("UPDATE events SET mode_paket = 0 WHERE id = 'evt_default'").run()
+  );
+  ensureEventColumn(
+    'gunakan_addon',
+    'ALTER TABLE events ADD COLUMN gunakan_addon INTEGER NOT NULL DEFAULT 0',
+    () => db.prepare("UPDATE events SET gunakan_addon = 1 WHERE id = 'evt_default'").run()
+  );
 
   // Safe migration for existing sessions table (event_id, effect_id, token columns)
   const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
@@ -125,11 +177,37 @@ export function initDb() {
   if (!paymentCols.includes('qr_code_url_v2')) {
     db.exec('ALTER TABLE payments ADD COLUMN qr_code_url_v2 TEXT');
   }
+  if (!paymentCols.includes('tipe')) {
+    db.exec("ALTER TABLE payments ADD COLUMN tipe TEXT DEFAULT 'session'");
+  }
+  if (!paymentCols.includes('addon_order_id')) {
+    db.exec('ALTER TABLE payments ADD COLUMN addon_order_id TEXT');
+  }
 
   // Safe migration for existing photos table (tipe column)
   const photoCols = db.prepare('PRAGMA table_info(photos)').all().map((c) => c.name);
   if (!photoCols.includes('tipe')) {
     db.exec("ALTER TABLE photos ADD COLUMN tipe TEXT DEFAULT 'photo'");
+  }
+
+  // Secondary indexes for filtered history queries and payment/photo joins
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_sessions_event_id ON sessions(event_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_dibuat_pada ON sessions(dibuat_pada);
+    CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+    CREATE INDEX IF NOT EXISTS idx_payments_session_id ON payments(session_id);
+    CREATE INDEX IF NOT EXISTS idx_payments_status_dibayar ON payments(status, dibayar_pada);
+    CREATE INDEX IF NOT EXISTS idx_photos_session_id ON photos(session_id);
+  `);
+
+  // Seed default add-on if empty
+  const addonCount = db.prepare('SELECT count(*) as count FROM addons').get();
+  if (addonCount.count === 0) {
+    const nowIso = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO addons (id, nama, tipe, harga_satuan, max_kuota, aktif, urutan, dibuat_pada)
+      VALUES (?, ?, ?, ?, ?, 1, 0, ?)
+    `).run('addon_extra_print', 'Cetak Tambahan 4R', 'extra_print', 15000, 5, nowIso);
   }
 
   // Seed default event if empty
@@ -138,8 +216,8 @@ export function initDb() {
     const defaultFolder = DEFAULT_PHOTOS_FOLDER;
     const nowIso = new Date().toISOString();
     db.prepare(`
-      INSERT INTO events (id, nama, folder_path, aktif, dibuat_pada)
-      VALUES (?, ?, ?, 1, ?)
+      INSERT INTO events (id, nama, folder_path, aktif, mode_paket, gunakan_addon, dibuat_pada)
+      VALUES (?, ?, ?, 1, 0, 1, ?)
     `).run('evt_default', 'Event Reguler', defaultFolder, nowIso);
 
     // Link existing sessions to default event
@@ -156,7 +234,9 @@ export function initDb() {
     ['copies_per_session', String(DEFAULTS.COPIES_PER_SESSION)],
     ['countdown_seconds', String(TIMEOUTS.COUNTDOWN_SECONDS || 3)],
     ['admin_pin', process.env.ADMIN_PIN || DEFAULTS.ADMIN_PIN],
-    ['output_folder', DEFAULT_PHOTOS_FOLDER]
+    ['output_folder', DEFAULT_PHOTOS_FOLDER],
+    ['enable_addons', '1'],
+    ['camera_mirror', DEFAULTS.CAMERA_MIRROR ? '1' : '0']
   ];
 
   if (process.env.GALLERY_BASE_URL) {

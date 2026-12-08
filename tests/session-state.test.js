@@ -5,6 +5,7 @@ import { isValidTransition, transitionSessionState } from '../src/shared/session
 describe('Session State Machine', () => {
   it('allows valid forward transitions', () => {
     expect(isValidTransition(SESSION_STATES.VIEWING_INSTRUCTIONS, SESSION_STATES.WAITING_PAYMENT)).toBe(true);
+    expect(isValidTransition(SESSION_STATES.VIEWING_INSTRUCTIONS, SESSION_STATES.CHOOSING_TEMPLATE)).toBe(true);
     expect(isValidTransition(SESSION_STATES.WAITING_PAYMENT, SESSION_STATES.CHOOSING_TEMPLATE)).toBe(true);
     expect(isValidTransition(SESSION_STATES.CHOOSING_TEMPLATE, SESSION_STATES.CAPTURING)).toBe(true);
     expect(isValidTransition(SESSION_STATES.CAPTURING, SESSION_STATES.CHOOSING_EFFECT)).toBe(true);

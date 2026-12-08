@@ -9,25 +9,47 @@ export function createEventsScreen({ onStatusChange } = {}) {
     const activeNameEl = el.querySelector('#active-event-name');
     const activePathEl = el.querySelector('#active-event-path');
     const activeChipEl = el.querySelector('#active-event-chip');
+    const activeOptionsEl = el.querySelector('#active-event-options');
 
     try {
-      const res = await api.getEvents();
+      const [res, settingsRes] = await Promise.all([
+        api.getEvents(),
+        api.getSettings().catch(() => ({ data: {} }))
+      ]);
       if (!res.success || !res.data) {
         if (tableBody) {
-          tableBody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-raw-error font-body">Gagal memuat daftar event</td></tr>`;
+          tableBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-raw-error font-body">Gagal memuat daftar event</td></tr>`;
         }
         return;
       }
 
       const events = res.data;
       const activeEvent = events.find((e) => e.aktif === 1) || null;
+      const standbyAddonEnabled =
+        settingsRes?.data?.enable_addons !== '0' && settingsRes?.data?.enable_addons !== 'false';
 
       if (activeEvent) {
+        const isPackage = Number(activeEvent.mode_paket) === 1;
+        const useAddon = Number(activeEvent.gunakan_addon) === 1;
         if (activeNameEl) activeNameEl.textContent = activeEvent.nama;
         if (activePathEl) activePathEl.textContent = `Folder Sinkronisasi Drive: ${activeEvent.folder_path}`;
         if (activeChipEl) {
-          activeChipEl.textContent = 'SESI KIOSK TERSAMBUNG KE EVENT INI';
+          activeChipEl.textContent = isPackage
+            ? 'MODE PAKET EVENT (TANPA QRIS)'
+            : 'SESI KIOSK TERSAMBUNG (QRIS)';
           activeChipEl.className = 'chip-sb border border-[#2BB673]/40 text-[#0A0A0A] bg-[#2BB673]/10 self-start md:self-auto px-3 py-1 font-mono text-xs';
+        }
+        if (activeOptionsEl) {
+          activeOptionsEl.innerHTML = `
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none font-mono text-xs uppercase text-[#0A0A0A]">
+              <input type="checkbox" id="active-check-package" class="w-4 h-4 accent-[#0A0A0A] rounded-none" data-event-id="${activeEvent.id}" ${isPackage ? 'checked' : ''} />
+              <span>MODE PAKET EVENT (TANPA BAYAR QRIS)</span>
+            </label>
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none font-mono text-xs uppercase text-[#0A0A0A]">
+              <input type="checkbox" id="active-check-addon" class="w-4 h-4 accent-[#0A0A0A] rounded-none" data-event-id="${activeEvent.id}" ${useAddon ? 'checked' : ''} />
+              <span>PAKAI ADD-ON CETAK TAMBAHAN</span>
+            </label>
+          `;
         }
       } else {
         if (activeNameEl) activeNameEl.textContent = 'TIDAK ADA EVENT AKTIF (STANDBY / REGULER)';
@@ -36,17 +58,28 @@ export function createEventsScreen({ onStatusChange } = {}) {
           activeChipEl.textContent = 'STANDBY (TANPA EVENT KHUSUS)';
           activeChipEl.className = 'chip-sb border border-[#FFD166]/40 text-[#0A0A0A] bg-[#FFD166]/10 self-start md:self-auto px-3 py-1 font-mono text-xs';
         }
+        if (activeOptionsEl) {
+          activeOptionsEl.innerHTML = `
+            <span class="chip-sb border border-[#E5E5E5] bg-white text-[#737373] font-mono text-[11px]">PEMBAYARAN: QRIS REGULER</span>
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none font-mono text-xs uppercase text-[#0A0A0A]">
+              <input type="checkbox" id="standby-check-addon" class="w-4 h-4 accent-[#0A0A0A] rounded-none" ${standbyAddonEnabled ? 'checked' : ''} />
+              <span>PAKAI ADD-ON CETAK TAMBAHAN (MODE STANDBY)</span>
+            </label>
+          `;
+        }
       }
 
       if (!tableBody) return;
       if (events.length === 0) {
-        tableBody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-[#737373] font-mono text-xs">Belum ada event terdaftar</td></tr>`;
+        tableBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-[#737373] font-mono text-xs">Belum ada event terdaftar</td></tr>`;
         return;
       }
 
       tableBody.innerHTML = events
         .map((e) => {
           const isActive = e.aktif === 1;
+          const isPackage = Number(e.mode_paket) === 1;
+          const useAddon = Number(e.gunakan_addon) === 1;
           const statusChip = isActive
             ? '<span class="chip-sb border border-[#2BB673]/40 text-[#0A0A0A] bg-[#2BB673]/10 font-medium">AKTIF SAAT INI</span>'
             : '<span class="chip-sb text-[#737373] border border-[#E5E5E5]">NONAKTIF</span>';
@@ -63,6 +96,18 @@ export function createEventsScreen({ onStatusChange } = {}) {
             <tr class="hover:bg-[#FAFAFA] border-b border-[#E5E5E5] transition-colors">
               <td class="p-3 sm:p-4 font-semibold text-[#0A0A0A] font-mono text-xs sm:text-sm uppercase">${e.nama}</td>
               <td class="p-3 sm:p-4 text-[#737373] font-mono text-[11px] sm:text-xs break-all">${e.folder_path}</td>
+              <td class="p-3 sm:p-4 whitespace-nowrap">
+                <div class="flex flex-col gap-1.5">
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer select-none font-mono text-[11px] text-[#0A0A0A]">
+                    <input type="checkbox" class="row-check-package w-3.5 h-3.5 accent-[#0A0A0A] rounded-none" data-event-id="${e.id}" ${isPackage ? 'checked' : ''} />
+                    <span>${isPackage ? 'PAKET (TANPA QRIS)' : 'BAYAR QRIS'}</span>
+                  </label>
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer select-none font-mono text-[11px] text-[#737373]">
+                    <input type="checkbox" class="row-check-addon w-3.5 h-3.5 accent-[#0A0A0A] rounded-none" data-event-id="${e.id}" ${useAddon ? 'checked' : ''} />
+                    <span>PAKAI ADD-ON</span>
+                  </label>
+                </div>
+              </td>
               <td class="p-3 sm:p-4 text-[#0A0A0A] font-medium font-mono text-xs sm:text-sm whitespace-nowrap">${e.total_sessions || 0} SESI</td>
               <td class="p-3 sm:p-4">${statusChip}</td>
               <td class="p-3 sm:p-4 text-center whitespace-nowrap">${actionBtn}</td>
@@ -110,13 +155,18 @@ export function createEventsScreen({ onStatusChange } = {}) {
     const createForm = el.querySelector('#create-event-form');
     const btnBrowse = el.querySelector('#btn-browse-event-folder');
     const tableBody = el.querySelector('#events-table-body');
+    const activeOptionsEl = el.querySelector('#active-event-options');
 
     btnCreate?.addEventListener('click', () => {
       const nameInput = el.querySelector('#input-event-name');
       const folderInput = el.querySelector('#input-event-folder');
+      const checkPackage = el.querySelector('#check-event-package');
+      const checkAddon = el.querySelector('#check-event-addon');
       const checkActivate = el.querySelector('#check-event-activate');
       if (nameInput) nameInput.value = '';
       if (folderInput) folderInput.value = './data/photos/' + new Date().toISOString().slice(0, 10);
+      if (checkPackage) checkPackage.checked = true;
+      if (checkAddon) checkAddon.checked = false;
       if (checkActivate) checkActivate.checked = true;
       modal?.classList.remove('hidden');
       nameInput?.focus();
@@ -147,6 +197,8 @@ export function createEventsScreen({ onStatusChange } = {}) {
       e.preventDefault();
       const nama = el.querySelector('#input-event-name')?.value?.trim();
       const folder_path = el.querySelector('#input-event-folder')?.value?.trim();
+      const mode_paket = Boolean(el.querySelector('#check-event-package')?.checked);
+      const gunakan_addon = Boolean(el.querySelector('#check-event-addon')?.checked);
       const set_active = Boolean(el.querySelector('#check-event-activate')?.checked);
       const submitBtn = el.querySelector('#btn-submit-event');
 
@@ -158,7 +210,13 @@ export function createEventsScreen({ onStatusChange } = {}) {
       }
 
       try {
-        const res = await api.createEvent({ nama, folder_path, set_active });
+        const res = await api.createEvent({
+          nama,
+          folder_path,
+          set_active,
+          mode_paket,
+          gunakan_addon
+        });
         if (!res.success) throw new Error(res.error || 'Gagal membuat event');
         modal?.classList.add('hidden');
         await loadEvents(el);
@@ -202,6 +260,65 @@ export function createEventsScreen({ onStatusChange } = {}) {
         handleDeactivateEvent(eventId, eventName, deactivateBtn);
       }
     });
+
+    async function handleOptionToggle(eventId, payload, checkboxEl) {
+      if (!eventId || !checkboxEl) return;
+      checkboxEl.disabled = true;
+      try {
+        const res = await api.updateEventOptions(eventId, payload);
+        if (!res.success) throw new Error(res.error || 'Gagal memperbarui opsi event');
+        await loadEvents(el);
+        onStatusChange?.();
+      } catch (err) {
+        checkboxEl.checked = !checkboxEl.checked;
+        alert('Gagal memperbarui opsi event: ' + err.message);
+      } finally {
+        checkboxEl.disabled = false;
+      }
+    }
+
+    tableBody?.addEventListener('change', (e) => {
+      const pkgCheck = e.target.closest('.row-check-package');
+      if (pkgCheck) {
+        const eventId = pkgCheck.getAttribute('data-event-id');
+        handleOptionToggle(eventId, { mode_paket: pkgCheck.checked ? 1 : 0 }, pkgCheck);
+        return;
+      }
+      const addonCheck = e.target.closest('.row-check-addon');
+      if (addonCheck) {
+        const eventId = addonCheck.getAttribute('data-event-id');
+        handleOptionToggle(eventId, { gunakan_addon: addonCheck.checked ? 1 : 0 }, addonCheck);
+      }
+    });
+
+    activeOptionsEl?.addEventListener('change', async (e) => {
+      const pkgCheck = e.target.closest('#active-check-package');
+      if (pkgCheck) {
+        const eventId = pkgCheck.getAttribute('data-event-id');
+        handleOptionToggle(eventId, { mode_paket: pkgCheck.checked ? 1 : 0 }, pkgCheck);
+        return;
+      }
+      const addonCheck = e.target.closest('#active-check-addon');
+      if (addonCheck) {
+        const eventId = addonCheck.getAttribute('data-event-id');
+        handleOptionToggle(eventId, { gunakan_addon: addonCheck.checked ? 1 : 0 }, addonCheck);
+        return;
+      }
+      const standbyCheck = e.target.closest('#standby-check-addon');
+      if (standbyCheck) {
+        standbyCheck.disabled = true;
+        try {
+          await api.updateSettings({ enable_addons: standbyCheck.checked ? '1' : '0' });
+          await loadEvents(el);
+          onStatusChange?.();
+        } catch (err) {
+          standbyCheck.checked = !standbyCheck.checked;
+          alert('Gagal menyimpan opsi add-on standby: ' + err.message);
+        } finally {
+          standbyCheck.disabled = false;
+        }
+      }
+    });
   }
 
   return {
@@ -224,6 +341,7 @@ export function createEventsScreen({ onStatusChange } = {}) {
             <p id="active-event-path" class="font-mono text-xs text-[#737373] mt-1 break-all">
               Folder: -
             </p>
+            <div id="active-event-options" class="mt-3 flex flex-wrap items-center gap-4"></div>
           </div>
           <span id="active-event-chip" class="chip-sb border border-[#2BB673]/40 text-[#0A0A0A] bg-[#2BB673]/10 self-start lg:self-auto px-3 py-1 font-mono text-xs shrink-0">
             SESI KIOSK TERSAMBUNG KE EVENT INI
@@ -238,6 +356,7 @@ export function createEventsScreen({ onStatusChange } = {}) {
                 <tr class="bg-[#FAFAFA] text-[#737373] border-b border-[#E5E5E5] uppercase">
                   <th class="p-3 sm:p-4 font-medium w-1/4 min-w-[160px]">NAMA EVENT</th>
                   <th class="p-3 sm:p-4 font-medium min-w-[200px]">FOLDER DRIVE / LOKAL</th>
+                  <th class="p-3 sm:p-4 font-medium min-w-[170px]">PEMBAYARAN & ADD-ON</th>
                   <th class="p-3 sm:p-4 font-medium w-28 sm:w-36 min-w-[100px]">TOTAL SESI</th>
                   <th class="p-3 sm:p-4 font-medium w-36 sm:w-44 min-w-[130px]">STATUS</th>
                   <th class="p-3 sm:p-4 font-medium text-center w-36 sm:w-44 min-w-[130px]">AKSI</th>
@@ -245,7 +364,7 @@ export function createEventsScreen({ onStatusChange } = {}) {
               </thead>
               <tbody id="events-table-body" class="divide-y divide-[#E5E5E5]">
                 <tr>
-                  <td colspan="5" class="p-4 text-center text-[#737373] font-mono text-xs">Memuat daftar event...</td>
+                  <td colspan="6" class="p-4 text-center text-[#737373] font-mono text-xs">Memuat daftar event...</td>
                 </tr>
               </tbody>
             </table>
@@ -296,10 +415,24 @@ export function createEventsScreen({ onStatusChange } = {}) {
                 </p>
               </div>
 
-              <div class="flex items-start sm:items-center gap-2 pt-1">
-                <input type="checkbox" id="check-event-activate" class="w-4 h-4 mt-0.5 sm:mt-0 accent-[#0A0A0A] rounded-none shrink-0" checked />
-                <label for="check-event-activate" class="text-caption font-mono uppercase text-[#0A0A0A] cursor-pointer">
-                  JADIKAN EVENT AKTIF SEGERA UNTUK KIOSK
+              <div class="space-y-2.5 pt-2 border-t border-[#E5E5E5]">
+                <label for="check-event-package" class="flex items-start sm:items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="check-event-package" class="w-4 h-4 mt-0.5 sm:mt-0 accent-[#0A0A0A] rounded-none shrink-0" checked />
+                  <span class="text-caption font-mono uppercase text-[#0A0A0A]">
+                    MODE PAKET EVENT (TAMU FOTO TANPA BAYAR QRIS)
+                  </span>
+                </label>
+                <label for="check-event-addon" class="flex items-start sm:items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="check-event-addon" class="w-4 h-4 mt-0.5 sm:mt-0 accent-[#0A0A0A] rounded-none shrink-0" />
+                  <span class="text-caption font-mono uppercase text-[#0A0A0A]">
+                    PAKAI ADD-ON CETAK TAMBAHAN DI LAYAR SELESAI
+                  </span>
+                </label>
+                <label for="check-event-activate" class="flex items-start sm:items-center gap-2 cursor-pointer">
+                  <input type="checkbox" id="check-event-activate" class="w-4 h-4 mt-0.5 sm:mt-0 accent-[#0A0A0A] rounded-none shrink-0" checked />
+                  <span class="text-caption font-mono uppercase text-[#0A0A0A]">
+                    JADIKAN EVENT AKTIF SEGERA UNTUK KIOSK
+                  </span>
                 </label>
               </div>
 

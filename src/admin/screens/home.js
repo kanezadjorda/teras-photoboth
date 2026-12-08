@@ -239,13 +239,55 @@ export function createHomeScreen({ onStatusChange } = {}) {
           </div>
         `;
       } else {
-        widgetBadge.className = 'chip-sb border border-[#2BB673]/40 text-[#0A0A0A] bg-[#2BB673]/10 text-xs';
-        widgetBadge.textContent = 'STANDBY';
-        widgetContent.innerHTML = `
-          <div class="p-4 border border-[#E5E5E5] bg-[#FAFAFA]">
-            <p class="font-mono text-xs text-[#737373]">Tidak ada sesi aktif yang sedang menunggu pembayaran.</p>
-          </div>
-        `;
+        // Cek apakah ada pesanan add-on yang sedang menunggu bayar di layar selesai
+        let pendingAddon = null;
+        try {
+          const addonRes = await api.getPendingAddonOrder();
+          if (addonRes.success && addonRes.data) {
+            pendingAddon = addonRes.data;
+          }
+        } catch (e) {
+          // ignore
+        }
+
+        if (pendingAddon) {
+          const nominal = Number(pendingAddon.total_harga).toLocaleString('id-ID');
+          widgetBadge.className = 'chip-sb bg-[#0A0A0A] text-[#FAFAFA] animate-pulse text-xs';
+          widgetBadge.textContent = 'ADD-ON MENUNGGU BAYAR';
+
+          widgetContent.innerHTML = `
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 border border-[#E5E5E5] bg-[#FAFAFA]">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="chip-sb bg-[#0A0A0A] text-[#FAFAFA] text-[10px]">ADD-ON CETAK TAMBAHAN</span>
+                  <span class="font-mono text-xs text-[#0A0A0A] font-semibold">SESI: ${pendingAddon.session_id}</span>
+                </div>
+                <p class="font-mono text-xs text-[#737373]">
+                  NOMINAL: <span class="font-bold text-[#0A0A0A]">RP ${nominal}</span> (${pendingAddon.jumlah} Lembar &bull; ${pendingAddon.addon_nama})
+                </p>
+                <p class="text-caption text-[#737373] mt-1">
+                  Customer memesan cetak ekstra di layar selesai. Klik tombol di kanan jika customer membayar tunai.
+                </p>
+              </div>
+              <button
+                id="btn-manual-confirm-addon"
+                type="button"
+                data-order-id="${pendingAddon.order_id}"
+                class="btn-sb-primary w-full md:w-auto px-5 py-2.5 text-xs font-mono whitespace-nowrap cursor-pointer shrink-0"
+              >
+                KONFIRMASI BAYAR ADD-ON
+              </button>
+            </div>
+          `;
+        } else {
+          widgetBadge.className = 'chip-sb border border-[#2BB673]/40 text-[#0A0A0A] bg-[#2BB673]/10 text-xs';
+          widgetBadge.textContent = 'STANDBY';
+          widgetContent.innerHTML = `
+            <div class="p-4 border border-[#E5E5E5] bg-[#FAFAFA]">
+              <p class="font-mono text-xs text-[#737373]">Tidak ada sesi aktif yang sedang menunggu pembayaran.</p>
+            </div>
+          `;
+        }
       }
     } catch (err) {
       console.warn('Gagal mengecek status pembayaran aktif:', err.message);
@@ -323,11 +365,28 @@ export function createHomeScreen({ onStatusChange } = {}) {
       }
     });
 
-    widgetContent?.addEventListener('click', (e) => {
+    widgetContent?.addEventListener('click', async (e) => {
       const btn = e.target.closest('#btn-manual-confirm');
       if (btn) {
         const sId = btn.getAttribute('data-session-id');
         if (sId) openPinModal(sId);
+        return;
+      }
+
+      const addonBtn = e.target.closest('#btn-manual-confirm-addon');
+      if (addonBtn) {
+        const orderId = addonBtn.getAttribute('data-order-id');
+        if (orderId && confirm('Konfirmasi pembayaran tunai untuk pesanan add-on cetak tambahan ini?')) {
+          try {
+            await api.confirmAddonManual(orderId);
+            alert('Pembayaran add-on berhasil dikonfirmasi! Printer di kiosk akan memproses cetakan.');
+            await checkWaitingPayment();
+            await loadTodayStats();
+            onStatusChange?.();
+          } catch (err) {
+            alert(`Gagal konfirmasi manual add-on: ${err.message}`);
+          }
+        }
       }
     });
 
