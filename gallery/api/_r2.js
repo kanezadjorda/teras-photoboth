@@ -1,4 +1,4 @@
-// Kode di gallery/ berjalan sebagai ES module: Vercel ikut membaca package.json root ("type": "module").
+// Kode di gallery/ adalah ES module (gallery/package.json "type": "module"), konsisten saat build & runtime Vercel.
 // Akses privat ke bucket Cloudflare R2 lewat S3 API (AWS Signature V4).
 // File berawalan "_" tidak dijadikan endpoint oleh Vercel, hanya dipakai bersama.
 // Tanpa dependency: cukup node:crypto + fetch bawaan Node 18+.
