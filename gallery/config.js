@@ -1,4 +1,6 @@
-// Konfigurasi Web Galeri Publik (Cloudflare R2)
+// Konfigurasi Web Galeri Publik.
+// Foto diambil lewat /r2/... (fungsi Vercel api/photo.js yang membaca bucket R2 secara privat),
+// jadi URL publik r2.dev tidak diperlukan lagi. Isi hanya bila ingin fallback langsung ke URL publik.
 window.__GALLERY_CONFIG__ = {
-  r2PublicUrl: "https://pub-f2c72d0cfc074ddf87a90bc99aec28ed.r2.dev"
+  r2PublicUrl: ""
 };

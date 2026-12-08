@@ -421,8 +421,8 @@
         }
       } catch (e) {}
 
-      // Jalur 4: Direct Cloudflare R2 Public URL
-      const r2Base = (window.__GALLERY_CONFIG__?.r2PublicUrl || 'https://pub-f2c72d0cfc074ddf87a90bc99aec28ed.r2.dev').replace(/\/+$/, '');
+      // Jalur 4: Direct Cloudflare R2 Public URL (opsional, hanya bila diisi di config.js)
+      const r2Base = (window.__GALLERY_CONFIG__?.r2PublicUrl || '').replace(/\/+$/, '');
       if (r2Base) {
         try {
           const r2Res = await fetch(r2Base + '/sessions/' + token + '/meta.json', { cache: 'no-store' });
