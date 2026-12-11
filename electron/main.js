@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
-import { DEFAULTS } from '../src/shared/constants.js';
+import { DEFAULTS, CANVAS_SPECS } from '../src/shared/constants.js';
 
 const require = createRequire(import.meta.url);
 const { app, BrowserWindow, screen, ipcMain, session, dialog, systemPreferences, shell } = require('electron');
@@ -237,7 +237,11 @@ ipcMain.handle('printer:print-silent', async (event, options = {}) => {
         printBackground: true,
         color: true,
         margins: { marginType: 'none' },
-        ...options
+        ...options,
+        // Silent printing ignores both CSS @page and the driver's default paper and
+        // falls back to A4/Letter, so the 4R paper size must be sent explicitly (PRD F-12).
+        pageSize: CANVAS_SPECS.PRINT_PAGE_SIZE_MICRONS,
+        landscape: false
       },
       (success, failureReason) => {
         if (!success) {
