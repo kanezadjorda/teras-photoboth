@@ -41,7 +41,7 @@ export const TIMEOUTS = Object.freeze({
   PAYMENT_SECONDS: 180, // 3 minutes QRIS expiration countdown
   PAYMENT_POLL_INTERVAL_MS: 2500, // Poll every 2-3 seconds
   COUNTDOWN_SECONDS: 3, // 3-2-1 photo countdown
-  DONE_SCREEN_SECONDS: 20, // Auto return to welcome
+  DONE_SCREEN_SECONDS: 60, // Auto return to welcome (gives customers time to scan the gallery QR)
   IDLE_TIMEOUT_SECONDS: 60, // 60s idle timeout on instructions screen before payment (PRD F-29)
   IDLE_WARNING_SECONDS: 10 // Countdown warning shown during last 10s of idle timeout
 });

@@ -21,7 +21,7 @@ export function createDoneScreen({
   let isMounted = false;
   let timerInterval = null;
   let isTimerPaused = false;
-  let remainingSeconds = TIMEOUTS.DONE_SCREEN_SECONDS || 20;
+  let remainingSeconds = TIMEOUTS.DONE_SCREEN_SECONDS;
 
   // Add-on state
   let currentAddon = null;
@@ -663,8 +663,8 @@ export function createDoneScreen({
           </div>
         `;
 
-        // Reset hitung mundur ke awal (20 detik) dan jalankan kembali
-        remainingSeconds = 20;
+        // Reset hitung mundur ke awal dan jalankan kembali
+        remainingSeconds = TIMEOUTS.DONE_SCREEN_SECONDS;
         resumeAutoReturnTimer();
       }
 
