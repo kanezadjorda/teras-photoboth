@@ -3,19 +3,15 @@
  * Displays composite print preview (300 DPI 4R) and 7 photo effect presets.
  * Generates multi-variants upon confirm:
  *   1. Composite with filter (ready for print)
- *   2. Composite original (unfiltered)
- *   3. Raw photos filtered
+ *   2. Composite original (unfiltered; skipped when 'normal' is chosen)
+ *   3. Raw photos filtered (skipped when 'normal' is chosen)
  *   4. Animated GIF from raw shots
  *   5. Live Video Template (2-3s animated template)
  * PRD Reference: F-11, F-17, F-27, F-28
  */
 
 import { composeSession, loadImage } from '../../shared/composite.js';
-import {
-  SELECTABLE_EFFECT_LIST,
-  resolveSelectableEffectId,
-  getEffect
-} from '../../shared/effects.js';
+import { EFFECT_LIST, EFFECT_PRESETS, getEffect } from '../../shared/effects.js';
 import { CANVAS_SPECS } from '../../shared/constants.js';
 import { preventDoubleClick } from '../../shared/ui.js';
 import { createGifFromImages } from '../../shared/gif.js';
@@ -53,7 +49,7 @@ export function createReviewScreen({
   let effectsContainer = null;
   let confirmBtn = null;
   let compositeCanvas = null;
-  let selectedEffectId = resolveSelectableEffectId(initialEffectId);
+  let selectedEffectId = getEffect(initialEffectId).id;
 
   // Cached template overlay image
   let cachedTemplateImg = null;
@@ -118,7 +114,7 @@ export function createReviewScreen({
 
     const samplePhotoSrc = photos[0] || '';
 
-    SELECTABLE_EFFECT_LIST.forEach((preset) => {
+    EFFECT_LIST.forEach((preset) => {
       const isSelected = preset.id === selectedEffectId;
       const chip = document.createElement('button');
       chip.type = 'button';
@@ -188,7 +184,7 @@ export function createReviewScreen({
               <h3 class="font-headline text-sm sm:text-base font-semibold uppercase text-[#0A0A0A]">
                 PILIH PRESET EFEK
               </h3>
-              <span class="font-mono text-xs text-[#71717A] uppercase tracking-wider shrink-0">${SELECTABLE_EFFECT_LIST.length} PILIHAN</span>
+              <span class="font-mono text-xs text-[#71717A] uppercase tracking-wider shrink-0">${EFFECT_LIST.length} PILIHAN</span>
             </div>
             <div id="effects-selection-tray" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:flex lg:flex-col gap-2.5 lg:max-h-[400px] lg:overflow-y-auto pr-1"></div>
           </div>
@@ -219,32 +215,40 @@ export function createReviewScreen({
         // 1. Komposit siap cetak dengan filter terpilih
         const compositeDataUrl = compositeCanvas ? compositeCanvas.toDataURL('image/jpeg', 0.95) : null;
 
+        // With 'normal' the print composite and raw photos are already unfiltered,
+        // so extra original/filtered copies would only duplicate files in the gallery.
+        const currentEffect = getEffect(selectedEffectId);
+        const isOriginalChosen = currentEffect.id === EFFECT_PRESETS.normal.id;
+
         // 2. Komposit tanpa filter (original)
         let compositeOriginalDataUrl = null;
-        try {
-          const originalCanvas = composeSession({
-            template,
-            photos: loadedPhotosCache,
-            effectId: 'normal',
-            templateImage: cachedTemplateImg,
-            canvasWidth: CANVAS_SPECS.WIDTH,
-            canvasHeight: CANVAS_SPECS.HEIGHT
-          });
-          compositeOriginalDataUrl = originalCanvas.toDataURL('image/jpeg', 0.95);
-        } catch (origErr) {
-          console.warn('[Review] Gagal membuat komposit original:', origErr);
+        if (!isOriginalChosen) {
+          try {
+            const originalCanvas = composeSession({
+              template,
+              photos: loadedPhotosCache,
+              effectId: 'normal',
+              templateImage: cachedTemplateImg,
+              canvasWidth: CANVAS_SPECS.WIDTH,
+              canvasHeight: CANVAS_SPECS.HEIGHT
+            });
+            compositeOriginalDataUrl = originalCanvas.toDataURL('image/jpeg', 0.95);
+          } catch (origErr) {
+            console.warn('[Review] Gagal membuat komposit original:', origErr);
+          }
         }
 
         // 3. Raw photos dengan filter
-        const currentEffect = getEffect(selectedEffectId);
         let rawFilteredPhotos = [];
-        try {
-          rawFilteredPhotos = loadedPhotosCache.map((img) => {
-            if (!img) return null;
-            return applyFilterToImage(img, currentEffect.filter);
-          });
-        } catch (rawErr) {
-          console.warn('[Review] Gagal membuat raw foto terfilter:', rawErr);
+        if (!isOriginalChosen) {
+          try {
+            rawFilteredPhotos = loadedPhotosCache.map((img) => {
+              if (!img) return null;
+              return applyFilterToImage(img, currentEffect.filter);
+            });
+          } catch (rawErr) {
+            console.warn('[Review] Gagal membuat raw foto terfilter:', rawErr);
+          }
         }
 
         // 4. Animasi GIF foto satuan (looping stop-motion)
