@@ -11,8 +11,8 @@ router.get('/', (req, res) => {
   try {
     const onlyActive = req.query.all !== 'true';
     const query = onlyActive
-      ? 'SELECT * FROM templates WHERE aktif = 1 ORDER BY nama ASC'
-      : 'SELECT * FROM templates ORDER BY nama ASC';
+      ? 'SELECT * FROM templates WHERE aktif = 1 AND dihapus_pada IS NULL ORDER BY nama ASC'
+      : 'SELECT * FROM templates WHERE dihapus_pada IS NULL ORDER BY nama ASC';
     const templates = db.prepare(query).all();
 
     const formatted = templates.map((t) => ({
@@ -110,7 +110,9 @@ router.post('/', (req, res) => {
 router.patch('/:id', (req, res) => {
   try {
     const { id } = req.params;
-    const existing = db.prepare('SELECT * FROM templates WHERE id = ?').get(id);
+    const existing = db
+      .prepare('SELECT * FROM templates WHERE id = ? AND dihapus_pada IS NULL')
+      .get(id);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Template tidak ditemukan' });
     }
@@ -146,9 +148,22 @@ router.patch('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
   try {
     const { id } = req.params;
-    const existing = db.prepare('SELECT * FROM templates WHERE id = ?').get(id);
+    const existing = db
+      .prepare('SELECT * FROM templates WHERE id = ? AND dihapus_pada IS NULL')
+      .get(id);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Template tidak ditemukan' });
+    }
+
+    // Sessions reference templates (foreign key), and reports/reprints still need the
+    // row and PNG, so a used template is only hidden instead of removed.
+    const isUsedBySessions = db
+      .prepare('SELECT 1 FROM sessions WHERE template_id = ? LIMIT 1')
+      .get(id);
+    if (isUsedBySessions) {
+      db.prepare('UPDATE templates SET aktif = 0, dihapus_pada = ? WHERE id = ?')
+        .run(new Date().toISOString(), id);
+      return res.json({ success: true, message: 'Template berhasil dihapus' });
     }
 
     db.prepare('DELETE FROM templates WHERE id = ?').run(id);
