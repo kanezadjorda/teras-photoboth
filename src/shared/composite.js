@@ -41,6 +41,61 @@ export function calculateCoverFit(sourceWidth, sourceHeight, targetWidth, target
   return { sx, sy, sw, sh };
 }
 
+const SLOT_ROTATIONS = Object.freeze([0, 90, 180, 270]);
+
+/**
+ * Normalizes a slot's photo rotation (clockwise degrees) to 0, 90, 180 or 270.
+ * Unknown or in-between values fall back to 0 (upright).
+ * @param {object} slot
+ * @returns {number}
+ */
+export function getSlotRotation(slot) {
+  const degrees = Number(slot?.rotation);
+  if (!Number.isFinite(degrees)) return 0;
+  const normalized = ((degrees % 360) + 360) % 360;
+  return SLOT_ROTATIONS.includes(normalized) ? normalized : 0;
+}
+
+/**
+ * Size of the upright photo area that fills a slot. A quarter turn swaps width and height,
+ * so the camera frames e.g. a tall shot that is then laid sideways into a wide slot.
+ * @param {{ w: number, h: number, rotation?: number }} slot
+ * @returns {{ w: number, h: number }}
+ */
+export function getSlotPhotoSize(slot) {
+  const isQuarterTurn = getSlotRotation(slot) % 180 !== 0;
+  return isQuarterTurn ? { w: slot.h, h: slot.w } : { w: slot.w, h: slot.h };
+}
+
+/**
+ * Draws a cover-fit source crop into a slot rectangle, turned by the slot rotation and
+ * optionally mirrored. The caller is expected to have clipped ctx to the rectangle.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {CanvasImageSource} source
+ * @param {object} options
+ * @param {{ sx: number, sy: number, sw: number, sh: number }} options.crop
+ * @param {{ x: number, y: number, w: number, h: number }} options.rect
+ * @param {number} [options.rotation=0]
+ * @param {boolean} [options.mirror=false]
+ */
+export function drawIntoSlot(ctx, source, { crop, rect, rotation = 0, mirror = false }) {
+  const { sx, sy, sw, sh } = crop;
+  if (rotation === 0 && !mirror) {
+    ctx.drawImage(source, sx, sy, sw, sh, rect.x, rect.y, rect.w, rect.h);
+    return;
+  }
+
+  const isQuarterTurn = rotation % 180 !== 0;
+  const drawWidth = isQuarterTurn ? rect.h : rect.w;
+  const drawHeight = isQuarterTurn ? rect.w : rect.h;
+  ctx.translate(rect.x + rect.w / 2, rect.y + rect.h / 2);
+  ctx.rotate((rotation * Math.PI) / 180);
+  if (mirror) {
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, sx, sy, sw, sh, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+}
+
 /**
  * Gets the 1-based photo index assigned to a slot, falling back to its array position (1-based).
  * @param {object} slot
@@ -128,13 +183,14 @@ export function calculateCropGuideRect(sourceWidth, sourceHeight, slot) {
     return null;
   }
 
-  const { sx, sy, sw, sh } = calculateCoverFit(sourceWidth, sourceHeight, slot.w, slot.h);
+  const photoSize = getSlotPhotoSize(slot);
+  const { sx, sy, sw, sh } = calculateCoverFit(sourceWidth, sourceHeight, photoSize.w, photoSize.h);
   return {
     leftPct: (sx / sourceWidth) * 100,
     topPct: (sy / sourceHeight) * 100,
     widthPct: (sw / sourceWidth) * 100,
     heightPct: (sh / sourceHeight) * 100,
-    slotAspect: slot.w / slot.h,
+    slotAspect: photoSize.w / photoSize.h,
     hasCrop: sx > 0 || sy > 0
   };
 }
@@ -145,7 +201,7 @@ export function calculateCropGuideRect(sourceWidth, sourceHeight, slot) {
  * @param {number} [options.canvasWidth=1200]
  * @param {number} [options.canvasHeight=1800]
  * @param {HTMLImageElement|ImageBitmap|HTMLCanvasElement} [options.templateImage]
- * @param {Array<{ x: number, y: number, w: number, h: number, photo_index?: number }>} [options.slots=[]]
+ * @param {Array<{ x: number, y: number, w: number, h: number, photo_index?: number, rotation?: number }>} [options.slots=[]]
  * @param {Array<HTMLImageElement|ImageBitmap|HTMLCanvasElement>} [options.photos=[]]
  * @param {HTMLCanvasElement} [options.targetCanvas] - Optional existing canvas to draw onto
  * @returns {HTMLCanvasElement}
@@ -186,7 +242,8 @@ export function renderComposite(options = {}) {
       const pWidth = photo.width || photo.videoWidth || canvasWidth;
       const pHeight = photo.height || photo.videoHeight || canvasHeight;
 
-      const { sx, sy, sw, sh } = calculateCoverFit(pWidth, pHeight, slot.w, slot.h);
+      const photoSize = getSlotPhotoSize(slot);
+      const crop = calculateCoverFit(pWidth, pHeight, photoSize.w, photoSize.h);
 
       ctx.save();
       // Apply effect filter strictly to photos, NOT overlay (PRD F-28)
@@ -198,7 +255,7 @@ export function renderComposite(options = {}) {
       ctx.rect(slot.x, slot.y, slot.w, slot.h);
       ctx.clip();
 
-      ctx.drawImage(photo, sx, sy, sw, sh, slot.x, slot.y, slot.w, slot.h);
+      drawIntoSlot(ctx, photo, { crop, rect: slot, rotation: getSlotRotation(slot) });
       ctx.restore();
     } else {
       // Empty slot placeholder

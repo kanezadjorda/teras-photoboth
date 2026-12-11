@@ -7,7 +7,39 @@
 import { api, getTemplateUrl } from '../../shared/api.js';
 import { detectTransparentSlots } from '../../shared/slot-detector.js';
 import { CANVAS_SPECS } from '../../shared/constants.js';
-import { getUniquePhotoCount, getSlotPhotoIndex } from '../../shared/composite.js';
+import {
+  getUniquePhotoCount,
+  getSlotPhotoIndex,
+  getSlotRotation
+} from '../../shared/composite.js';
+
+// Clockwise photo rotation per slot; labels describe how the customer's photo lies in the slot.
+const SLOT_ROTATION_OPTIONS = Object.freeze([
+  Object.freeze({ value: 0, label: 'TEGAK (0°)' }),
+  Object.freeze({ value: 90, label: 'PUTAR KANAN 90°' }),
+  Object.freeze({ value: 180, label: 'TERBALIK 180°' }),
+  Object.freeze({ value: 270, label: 'PUTAR KIRI 90°' })
+]);
+const PHOTO_TOP_MARKER_COLOR = '#FF4D6D';
+const PHOTO_TOP_MARKER_WIDTH = 8;
+
+/**
+ * Edge of the slot where the top of the customer's photo ends up after rotation.
+ * @returns {{ x: number, y: number, w: number, h: number }}
+ */
+function getPhotoTopEdge(slot) {
+  const size = PHOTO_TOP_MARKER_WIDTH;
+  switch (getSlotRotation(slot)) {
+    case 90:
+      return { x: slot.x + slot.w - size, y: slot.y, w: size, h: slot.h };
+    case 180:
+      return { x: slot.x, y: slot.y + slot.h - size, w: slot.w, h: size };
+    case 270:
+      return { x: slot.x, y: slot.y, w: size, h: slot.h };
+    default:
+      return { x: slot.x, y: slot.y, w: slot.w, h: size };
+  }
+}
 
 export function createTemplateEditor({ onBack }) {
   let container = null;
@@ -161,14 +193,21 @@ export function createTemplateEditor({ onBack }) {
       ctx.fillStyle = 'rgba(10, 10, 10, 0.08)';
       ctx.fillRect(slot.x, slot.y, slot.w, slot.h);
 
+      // Marks where the top of the photo lands so rotated slots are easy to check
+      const topEdge = getPhotoTopEdge(slot);
+      ctx.fillStyle = PHOTO_TOP_MARKER_COLOR;
+      ctx.fillRect(topEdge.x, topEdge.y, topEdge.w, topEdge.h);
+
       // Slot badge label
       const photoNum = getSlotPhotoIndex(slot, i);
-      const badgeText = `SLOT ${i + 1} • FOTO ${photoNum}`;
+      const rotation = getSlotRotation(slot);
+      const badgeText = `SLOT ${i + 1} • FOTO ${photoNum}${rotation ? ` • ${rotation}°` : ''}`;
+      ctx.font = '500 14px "IBM Plex Mono", monospace';
+      const badgeWidth = ctx.measureText(badgeText).width + 20;
       ctx.fillStyle = '#0A0A0A';
-      ctx.fillRect(slot.x, slot.y, 200, 36);
+      ctx.fillRect(slot.x, slot.y, badgeWidth, 36);
 
       ctx.fillStyle = '#FAFAFA';
-      ctx.font = '500 14px "IBM Plex Mono", monospace';
       ctx.fillText(badgeText, slot.x + 10, slot.y + 23);
     }
   }
@@ -224,6 +263,15 @@ export function createTemplateEditor({ onBack }) {
             <input type="number" class="slot-h input-sb p-1 text-xs" value="${slot.h}" />
           </div>
         </div>
+        <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
+          <label class="text-[10px] uppercase text-[#737373]" title="Arah foto pelanggan di dalam slot">PUTAR FOTO</label>
+          <select class="slot-rotation input-sb p-1 text-xs w-auto">
+            ${SLOT_ROTATION_OPTIONS.map(
+              (opt) => `<option value="${opt.value}" ${opt.value === getSlotRotation(slot) ? 'selected' : ''}>${opt.label}</option>`
+            ).join('')}
+          </select>
+          <span class="text-[10px] text-[#737373]">GARIS MERAH MUDA DI PRATINJAU = BAGIAN ATAS FOTO</span>
+        </div>
       `;
 
       // Live update on input change
@@ -234,6 +282,7 @@ export function createTemplateEditor({ onBack }) {
         slot.y = Number(row.querySelector('.slot-y').value) || 0;
         slot.w = Number(row.querySelector('.slot-w').value) || 100;
         slot.h = Number(row.querySelector('.slot-h').value) || 100;
+        slot.rotation = getSlotRotation({ rotation: row.querySelector('.slot-rotation').value });
 
         const titlePhoto = row.querySelector('.slot-title-photo');
         if (titlePhoto) {
@@ -242,7 +291,7 @@ export function createTemplateEditor({ onBack }) {
         redrawCanvasWithSlots();
       };
 
-      row.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', updateInputs));
+      row.querySelectorAll('input, select').forEach((inp) => inp.addEventListener('input', updateInputs));
 
       // Reordering
       row.querySelector('.btn-move-up').addEventListener('click', () => {
