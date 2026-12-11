@@ -264,15 +264,15 @@ app.whenReady().then(async () => {
   // Load environment variables (.env) from packaged resourcesPath or dev folder
   await import('../server/env.js');
 
-  // Batasi izin hanya untuk media (kamera/webcam untuk fitur capture)
+  // Batasi izin: kamera (capture) dan tulis clipboard (tombol "Salin Tautan").
+  // Baca clipboard sengaja tidak diizinkan.
+  const allowedPermissions = ['media', 'clipboard-sanitized-write'];
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    const allowed = ['media'];
-    callback(allowed.includes(permission));
+    callback(allowedPermissions.includes(permission));
   });
 
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
-    const allowed = ['media'];
-    return allowed.includes(permission);
+    return allowedPermissions.includes(permission);
   });
 
   // Minta izin kamera pada macOS bila belum diberikan (PRD F-25)
