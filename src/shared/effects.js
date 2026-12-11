@@ -9,7 +9,7 @@
 export const EFFECT_PRESETS = Object.freeze({
   normal: Object.freeze({
     id: 'normal',
-    label: 'Normal',
+    label: 'Original',
     filter: 'none'
   }),
   bw: Object.freeze({

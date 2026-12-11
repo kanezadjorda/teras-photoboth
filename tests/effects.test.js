@@ -24,7 +24,7 @@ describe('Photo Effects (PRD F-27, F-28)', () => {
     it('contains correct filter strings and labels for each preset', () => {
       expect(EFFECT_PRESETS.normal).toEqual({
         id: 'normal',
-        label: 'Normal',
+        label: 'Original',
         filter: 'none'
       });
 
