@@ -34,7 +34,9 @@ export const CANVAS_SPECS = Object.freeze({
   WIDTH: 1200,
   HEIGHT: 1800,
   DPI: 300,
-  PAPER_FORMAT: '4R'
+  PAPER_FORMAT: '4R',
+  // 4 x 6 in in microns, the unit Electron's webContents.print pageSize expects
+  PRINT_PAGE_SIZE_MICRONS: Object.freeze({ width: 101600, height: 152400 })
 });
 
 export const TIMEOUTS = Object.freeze({
