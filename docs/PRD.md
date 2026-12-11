@@ -60,7 +60,7 @@ Aplikasi web lokal yang berjalan di laptop staff untuk mengoperasikan photobooth
 7. Soft file (Done)      → layar akhir: menampilkan QR Code dinamis unik sesi; customer memindai QR untuk membuka galeri privat di web Vercel dan download soft file
    │
    ▼
-Selesai → kembali ke Welcome (otomatis)
+Selesai → kembali ke Welcome (otomatis setelah 60 detik di layar Done)
 ```
 
 > **Harga:** ditentukan admin per sesi dan sama untuk semua template. Customer membayar lebih dulu, lalu bebas memilih template aktif.
