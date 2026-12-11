@@ -6,6 +6,8 @@ import {
   getSlotPhotoIndex,
   getSlotForPhotoIndex,
   getUniquePhotoCount,
+  getSlotRotation,
+  getSlotPhotoSize,
   renderComposite
 } from '../src/shared/composite.js';
 import { getTemplateUrl, getPhotoUrl, SERVER_ORIGIN } from '../src/shared/api.js';
@@ -230,3 +232,60 @@ describe('Asset URL Helpers (Packaged Electron file:// compatibility)', () => {
 
 
 
+
+describe('Slot photo rotation', () => {
+  it('normalizes rotation to 0, 90, 180 or 270 clockwise degrees', () => {
+    expect(getSlotRotation({ rotation: 90 })).toBe(90);
+    expect(getSlotRotation({ rotation: '180' })).toBe(180);
+    expect(getSlotRotation({ rotation: -90 })).toBe(270);
+    expect(getSlotRotation({ rotation: 450 })).toBe(90);
+    expect(getSlotRotation({ rotation: 45 })).toBe(0);
+    expect(getSlotRotation({})).toBe(0);
+    expect(getSlotRotation(null)).toBe(0);
+  });
+
+  it('swaps the photo area for quarter turns so the camera fills an upright frame', () => {
+    const wideSlot = { x: 0, y: 0, w: 1000, h: 400 };
+    expect(getSlotPhotoSize(wideSlot)).toEqual({ w: 1000, h: 400 });
+    expect(getSlotPhotoSize({ ...wideSlot, rotation: 90 })).toEqual({ w: 400, h: 1000 });
+    expect(getSlotPhotoSize({ ...wideSlot, rotation: 180 })).toEqual({ w: 1000, h: 400 });
+    expect(getSlotPhotoSize({ ...wideSlot, rotation: 270 })).toEqual({ w: 400, h: 1000 });
+  });
+
+  it('shapes the capture crop guide after the rotated photo area', () => {
+    const rect = calculateCropGuideRect(1920, 1080, { x: 0, y: 0, w: 1000, h: 400, rotation: 90 });
+    expect(rect.slotAspect).toBeCloseTo(0.4);
+    // A tall 2:5 crop of a 16:9 frame keeps the full height.
+    expect(rect.heightPct).toBe(100);
+    expect(rect.widthPct).toBeCloseTo((Math.round(1080 * 0.4) / 1920) * 100);
+  });
+
+  it('draws a rotated slot photo turned around the slot centre with swapped size', () => {
+    const calls = [];
+    const ctx = {
+      fillStyle: '',
+      fillRect: () => {},
+      save: () => {},
+      restore: () => {},
+      beginPath: () => {},
+      rect: () => {},
+      clip: () => {},
+      translate: (x, y) => calls.push(['translate', x, y]),
+      rotate: (rad) => calls.push(['rotate', rad]),
+      scale: (x, y) => calls.push(['scale', x, y]),
+      drawImage: (img, sx, sy, sw, sh, dx, dy, dw, dh) => calls.push(['drawImage', sw, sh, dx, dy, dw, dh])
+    };
+    const photo = { width: 1920, height: 1080 };
+
+    renderComposite({
+      targetCanvas: { getContext: () => ctx, width: 0, height: 0 },
+      slots: [{ x: 100, y: 200, w: 1000, h: 400, rotation: 90 }],
+      photos: [photo]
+    });
+
+    expect(calls[0]).toEqual(['translate', 600, 400]);
+    expect(calls[1]).toEqual(['rotate', Math.PI / 2]);
+    // Source crop is the upright 400x1000 (2:5) area; drawn 400 wide x 1000 tall before rotating.
+    expect(calls[2]).toEqual(['drawImage', Math.round(1080 * 0.4), 1080, -200, -500, 400, 1000]);
+  });
+});

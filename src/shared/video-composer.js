@@ -4,7 +4,13 @@
  * Produces a 2-3s looping MP4/WebM video where all photo slots animate simultaneously.
  */
 
-import { calculateCoverFit, getSlotPhotoIndex } from './composite.js';
+import {
+  calculateCoverFit,
+  drawIntoSlot,
+  getSlotPhotoIndex,
+  getSlotPhotoSize,
+  getSlotRotation
+} from './composite.js';
 import { CANVAS_SPECS } from './constants.js';
 
 /**
@@ -220,12 +226,10 @@ export async function composeTemplateLiveVideo({
       const sHeight = slot.h * scaleY;
 
       if (video && video.videoWidth > 0 && video.videoHeight > 0) {
-        const { sx, sy, sw, sh } = calculateCoverFit(
-          video.videoWidth,
-          video.videoHeight,
-          sWidth,
-          sHeight
-        );
+        const rect = { x: sxPos, y: syPos, w: sWidth, h: sHeight };
+        const rotation = getSlotRotation(slot);
+        const photoSize = getSlotPhotoSize({ ...rect, rotation });
+        const crop = calculateCoverFit(video.videoWidth, video.videoHeight, photoSize.w, photoSize.h);
 
         ctx.save();
         if (filter && filter !== 'none') {
@@ -236,13 +240,12 @@ export async function composeTemplateLiveVideo({
         ctx.rect(sxPos, syPos, sWidth, sHeight);
         ctx.clip();
 
-        if (resolveSlotMirror(slotMirrors, photoIdx, mirror)) {
-          ctx.translate(sxPos + sWidth, syPos);
-          ctx.scale(-1, 1);
-          ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sWidth, sHeight);
-        } else {
-          ctx.drawImage(video, sx, sy, sw, sh, sxPos, syPos, sWidth, sHeight);
-        }
+        drawIntoSlot(ctx, video, {
+          crop,
+          rect,
+          rotation,
+          mirror: resolveSlotMirror(slotMirrors, photoIdx, mirror)
+        });
         ctx.restore();
       } else {
         ctx.fillStyle = '#E5E5E5';

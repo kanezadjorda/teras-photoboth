@@ -46,7 +46,8 @@ export function initDb() {
       file_png TEXT NOT NULL,
       jumlah_slot INTEGER NOT NULL,
       aktif INTEGER NOT NULL DEFAULT 1,
-      slots_json TEXT NOT NULL
+      slots_json TEXT NOT NULL,
+      dihapus_pada TEXT
     );
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -151,6 +152,12 @@ export function initDb() {
     'ALTER TABLE events ADD COLUMN gunakan_addon INTEGER NOT NULL DEFAULT 0',
     () => db.prepare("UPDATE events SET gunakan_addon = 1 WHERE id = 'evt_default'").run()
   );
+
+  // Safe migration for existing templates table (soft delete keeps history of used templates)
+  const templateCols = db.prepare('PRAGMA table_info(templates)').all().map((c) => c.name);
+  if (!templateCols.includes('dihapus_pada')) {
+    db.exec('ALTER TABLE templates ADD COLUMN dihapus_pada TEXT');
+  }
 
   // Safe migration for existing sessions table (event_id, effect_id, token columns)
   const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);

@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { DEFAULTS } from '../src/shared/constants.js';
 
 const require = createRequire(import.meta.url);
-const { app, BrowserWindow, screen, ipcMain, session, dialog, systemPreferences } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, session, dialog, systemPreferences, shell } = require('electron');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -29,11 +29,20 @@ if (!gotSingleInstanceLock) {
   });
 }
 
+function isHttpUrl(value) {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Menerapkan konfigurasi keamanan ketat untuk BrowserWindow
  * Mengacu pada Praktik Terbaik Keamanan Electron Windows 11 & PRD
  */
-function applySecurityHandlers(win) {
+function applySecurityHandlers(win, { allowExternalLinks = false } = {}) {
   if (!win) return;
 
   // 1. Validasi Navigasi: Cegah navigasi ke sembarang URL eksternal
@@ -53,9 +62,17 @@ function applySecurityHandlers(win) {
     console.warn(`[Security] Navigasi eksternal diblokir: ${navigationUrl}`);
   });
 
-  // 2. Cegah pembukaan jendela/tab baru eksternal (window.open, target="_blank")
+  // 2. Cegah pembukaan jendela/tab baru di dalam aplikasi (window.open, target="_blank").
+  //    Admin boleh membuka tautan http(s) (mis. "Buka Web Galeri") di browser sistem;
+  //    kiosk tetap memblokir semuanya agar pelanggan tidak keluar dari aplikasi.
   win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-    console.warn(`[Security] Pembukaan jendela eksternal ditolak: ${targetUrl}`);
+    if (allowExternalLinks && isHttpUrl(targetUrl)) {
+      shell.openExternal(targetUrl).catch((err) => {
+        console.warn(`[Electron] Gagal membuka tautan di browser: ${err.message}`);
+      });
+    } else {
+      console.warn(`[Security] Pembukaan jendela eksternal ditolak: ${targetUrl}`);
+    }
     return { action: 'deny' };
   });
 
@@ -112,7 +129,7 @@ async function createWindows() {
     y: primaryDisplay.bounds.y + 50,
     webPreferences
   });
-  applySecurityHandlers(adminWindow);
+  applySecurityHandlers(adminWindow, { allowExternalLinks: true });
 
   // 2. Kiosk Window (Layar Kiosk / Monitor Kedua)
   kioskWindow = new BrowserWindow({
@@ -264,15 +281,15 @@ app.whenReady().then(async () => {
   // Load environment variables (.env) from packaged resourcesPath or dev folder
   await import('../server/env.js');
 
-  // Batasi izin hanya untuk media (kamera/webcam untuk fitur capture)
+  // Batasi izin: kamera (capture) dan tulis clipboard (tombol "Salin Tautan").
+  // Baca clipboard sengaja tidak diizinkan.
+  const allowedPermissions = ['media', 'clipboard-sanitized-write'];
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    const allowed = ['media'];
-    callback(allowed.includes(permission));
+    callback(allowedPermissions.includes(permission));
   });
 
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
-    const allowed = ['media'];
-    return allowed.includes(permission);
+    return allowedPermissions.includes(permission);
   });
 
   // Minta izin kamera pada macOS bila belum diberikan (PRD F-25)

@@ -781,6 +781,8 @@ export function createCaptureScreen({
 
     if (videoElement && typeof videoElement.addEventListener === 'function') {
       videoElement.addEventListener('loadedmetadata', updateCropGuide);
+      // Some webcams switch resolution/aspect after the first frames; only 'resize' fires then.
+      videoElement.addEventListener('resize', updateCropGuide);
     }
     if (previewImage && typeof previewImage.addEventListener === 'function') {
       previewImage.addEventListener('load', updateCropGuide);
@@ -821,6 +823,7 @@ export function createCaptureScreen({
     }
     if (videoElement && typeof videoElement.removeEventListener === 'function') {
       videoElement.removeEventListener('loadedmetadata', updateCropGuide);
+      videoElement.removeEventListener('resize', updateCropGuide);
     }
     if (previewImage && typeof previewImage.removeEventListener === 'function') {
       previewImage.removeEventListener('load', updateCropGuide);
