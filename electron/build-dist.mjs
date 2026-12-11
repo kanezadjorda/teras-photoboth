@@ -44,7 +44,7 @@ function assertPlatformCompatibility(target) {
     console.error('[Dist] Apple Disk Image (.dmg) membutuhkan tool bawaan macOS (hdiutil).');
     console.error('[Dist] Cara termudah dari Windows (tanpa perlu install Git/Node.js di MacBook klien):');
     console.error('       1. Push kode ke GitHub');
-    console.error('       2. Buka tab Actions -> "Build MacBook Installer (DMG)" -> klik "Run workflow"');
+    console.error('       2. Buka tab Actions -> "Build Installers (macOS DMG & Windows EXE)" -> klik "Run workflow" (pilih platform: mac)');
     console.error('       3. Download artifact DMG sesuai chip Mac klien (Intel = x64, Apple M1/M2/M3/M4 = arm64).\n');
     process.exit(1);
   }
