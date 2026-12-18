@@ -4,7 +4,10 @@ import {
   getOptimalCameraDeviceId,
   cameraService,
   parseMirrorSetting,
-  captureFrame
+  captureFrame,
+  describeResolution,
+  readCameraResolution,
+  CAMERA_RESOLUTION_STORAGE_KEY
 } from '../src/shared/camera.js';
 
 describe('Camera Device Detection & Selection Logic (PRD F-08, F-14)', () => {
@@ -181,6 +184,37 @@ describe('cameraService Singleton & Stream Reuse (PRD F-24, F-25)', () => {
     expect(callArgs.video.deviceId.exact).toBe('cam-dslr');
   });
 
+  it('asks for the native camera size without a minimum, upscaling or cropping', async () => {
+    await cameraService.start();
+    const video = getUserMediaSpy.mock.calls[0][0].video;
+    expect(video.width).toEqual({ ideal: 1920 });
+    expect(video.height).toEqual({ ideal: 1080 });
+    expect(video.resizeMode).toBe('none');
+  });
+
+  it('reports the resolution the stream really delivers for the admin panel', async () => {
+    const stored = {};
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key) => stored[key] ?? null),
+      setItem: vi.fn((key, val) => {
+        stored[key] = String(val);
+      }),
+      removeItem: vi.fn()
+    });
+    mockTrack.label = 'digiCamControl Virtual WebCam';
+    mockTrack.getSettings = () => ({ width: 960, height: 640 });
+
+    await cameraService.start();
+
+    expect(JSON.parse(stored[CAMERA_RESOLUTION_STORAGE_KEY])).toMatchObject({
+      width: 960,
+      height: 640,
+      source: 'stream',
+      label: 'digiCamControl Virtual WebCam'
+    });
+    expect(readCameraResolution()).toMatchObject({ width: 960, height: 640 });
+  });
+
   it('reuses active stream without requesting getUserMedia again (F-25)', async () => {
     const stream1 = await cameraService.start();
     expect(getUserMediaSpy).toHaveBeenCalledTimes(1);
@@ -304,3 +338,25 @@ describe('Camera Mirroring Helpers & Frame Capture (PRD F-33)', () => {
   });
 });
 
+describe('Camera resolution summary for the admin panel', () => {
+  it('rates a DSLR liveview frame as low resolution', () => {
+    expect(describeResolution(960, 640)).toEqual({
+      width: 960,
+      height: 640,
+      megapixels: 0.6,
+      aspect: '3:2',
+      quality: 'RENDAH'
+    });
+  });
+
+  it('rates 720p as enough and 1080p as good', () => {
+    expect(describeResolution(1280, 720)).toMatchObject({ aspect: '16:9', quality: 'CUKUP' });
+    expect(describeResolution(1920, 1080)).toMatchObject({ megapixels: 2.1, quality: 'BAIK' });
+  });
+
+  it('falls back to a decimal aspect for uncommon sizes and rejects invalid sizes', () => {
+    expect(describeResolution(1366, 768).aspect).toBe('1.78:1');
+    expect(describeResolution(0, 640)).toBeNull();
+    expect(describeResolution(undefined, undefined)).toBeNull();
+  });
+});
