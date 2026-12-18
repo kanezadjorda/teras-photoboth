@@ -1,6 +1,11 @@
 import { api } from '../../shared/api.js';
 import { preventDoubleClick } from '../../shared/ui.js';
-import { getCameraDevices } from '../../shared/camera.js';
+import {
+  getCameraDevices,
+  describeResolution,
+  readCameraResolution,
+  CAMERA_RESOLUTION_STORAGE_KEY
+} from '../../shared/camera.js';
 import { pageHeader, formatRupiah } from '../ui-helpers.js';
 
 export function createHomeScreen({ onStatusChange } = {}) {
@@ -24,6 +29,54 @@ export function createHomeScreen({ onStatusChange } = {}) {
       if (revenueEl) revenueEl.textContent = formatRupiah(today.revenue);
     } catch (err) {
       console.warn('[Home] Gagal memuat statistik hari ini:', err.message);
+    }
+  }
+
+  const RESOLUTION_QUALITY_STYLES = {
+    RENDAH: 'border-[#E5484D]/40 text-[#E5484D] bg-[#E5484D]/10',
+    CUKUP: 'border-[#FFD166]/40 text-[#0A0A0A] bg-[#FFD166]/10',
+    BAIK: 'border-[#2BB673]/40 text-[#0A0A0A] bg-[#2BB673]/10'
+  };
+  const RESOLUTION_QUALITY_HINTS = {
+    RENDAH: 'Resolusi rendah: foto bisa terlihat pecah saat dicetak, terutama di slot besar atau tegak.',
+    CUKUP: 'Resolusi cukup untuk slot kecil, tapi slot besar bisa terlihat kurang tajam.',
+    BAIK: 'Resolusi baik untuk cetak 4R.'
+  };
+
+  /**
+   * Shows the frame size the kiosk camera really delivers, which is also the size of every photo.
+   */
+  function updateCameraResolutionUI() {
+    const resolutionEl = container?.querySelector('#cam-resolution');
+    if (!resolutionEl) return;
+    const reported = readCameraResolution();
+    const info = reported && describeResolution(reported.width, reported.height);
+    if (!info) {
+      resolutionEl.innerHTML = `
+        <span class="font-mono text-[11px] text-[#737373]">
+          RESOLUSI KAMERA: BELUM ADA DATA. Buka layar kiosk agar kamera aktif.
+        </span>`;
+      return;
+    }
+    const checkedAt = new Date(reported.updatedAt);
+    const checkedAtText = Number.isNaN(checkedAt.getTime())
+      ? ''
+      : checkedAt.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const sourceText = reported.source === 'photo' ? 'foto terakhir' : 'kamera kiosk';
+    const megapixelsText = info.megapixels.toLocaleString('id-ID');
+    resolutionEl.innerHTML = `
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-mono text-[11px] uppercase text-[#0A0A0A] font-medium">RESOLUSI KAMERA:</span>
+        <span class="font-mono text-xs text-[#0A0A0A]">${info.width} × ${info.height} px (${megapixelsText} MP · ${info.aspect})</span>
+        <span class="chip-sb text-[10px] border ${RESOLUTION_QUALITY_STYLES[info.quality]}">${info.quality}</span>
+      </div>
+      <p class="font-mono text-[11px] text-[#737373] mt-1">${RESOLUTION_QUALITY_HINTS[info.quality]}</p>
+      <p class="font-mono text-[10px] text-[#A3A3A3] mt-1">Dari ${sourceText}${checkedAtText ? ` · ${checkedAtText}` : ''}</p>`;
+  }
+
+  function handleResolutionStorage(e) {
+    if (e.key === CAMERA_RESOLUTION_STORAGE_KEY) {
+      updateCameraResolutionUI();
     }
   }
 
@@ -542,6 +595,7 @@ export function createHomeScreen({ onStatusChange } = {}) {
                 <p id="cam-hint" class="font-mono text-[11px] text-[#737373] mt-2">
                   Mendeteksi ketersediaan kamera eksternal dan bawaan laptop...
                 </p>
+                <div id="cam-resolution" class="mt-3 pt-3 border-t border-[#E5E5E5]"></div>
               </div>
             </div>
 
@@ -616,12 +670,16 @@ export function createHomeScreen({ onStatusChange } = {}) {
       checkWaitingPayment();
       updateCameraDevices();
       updatePrinterDevices();
+      updateCameraResolutionUI();
+      window.addEventListener('storage', handleResolutionStorage);
     },
     refresh() {
       checkWaitingPayment();
       loadTodayStats();
+      updateCameraResolutionUI();
     },
     unmount() {
+      window.removeEventListener('storage', handleResolutionStorage);
       if (handleDeviceChange && typeof navigator !== 'undefined' && navigator.mediaDevices?.removeEventListener) {
         navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange);
       }

@@ -112,13 +112,17 @@ export async function getOptimalCameraDeviceId() {
 export async function startCameraStream(options = {}) {
   const deviceId = options.deviceId || (await getOptimalCameraDeviceId());
 
+  // No minimum size: a camera that cannot reach it (e.g. a DSLR liveview at 960x640) made the
+  // request fail and fall back to Chromium's 640x480 default. resizeMode 'none' keeps the
+  // camera's native frames, so the browser never upscales or crops them.
   const constraints = {
     audio: false,
     video: {
       deviceId: deviceId ? { exact: deviceId } : undefined,
-      width: { ideal: 1920, min: 1280 },
-      height: { ideal: 1080, min: 720 },
-      frameRate: { ideal: 30 }
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
+      frameRate: { ideal: 30 },
+      resizeMode: 'none'
     }
   };
 
@@ -271,6 +275,7 @@ class CameraService {
 
       this.stream = await startCameraStream({ deviceId: optimalDeviceId });
       this.currentDeviceId = optimalDeviceId;
+      reportStreamResolution(this.stream);
       this._setupDeviceChangeListener();
       this._notifyListeners(this.stream);
       return this.stream;
@@ -407,6 +412,84 @@ export function captureFrame(videoElement, options = {}) {
   }
 
   ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
+  reportCameraResolution({ width: canvas.width, height: canvas.height, source: 'photo' });
   return canvas.toDataURL('image/jpeg', quality);
 }
 
+
+/** localStorage key the kiosk uses to tell the admin window which resolution it really gets. */
+export const CAMERA_RESOLUTION_STORAGE_KEY = 'camera_resolution';
+
+// Below about 1 MP a photo stretched over a 4R slot looks visibly soft; 2 MP (1080p) holds up.
+const LOW_RESOLUTION_MAX_MEGAPIXELS = 0.9;
+const GOOD_RESOLUTION_MIN_MEGAPIXELS = 2;
+
+function greatestCommonDivisor(a, b) {
+  return b === 0 ? a : greatestCommonDivisor(b, a % b);
+}
+
+/**
+ * Summarizes a camera frame size for display in the admin panel.
+ * @param {number} width
+ * @param {number} height
+ * @returns {{width: number, height: number, megapixels: number, aspect: string, quality: 'RENDAH'|'CUKUP'|'BAIK'}|null}
+ */
+export function describeResolution(width, height) {
+  const w = Math.round(Number(width));
+  const h = Math.round(Number(height));
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return null;
+  }
+  const divisor = greatestCommonDivisor(w, h);
+  const ratioW = w / divisor;
+  const ratioH = h / divisor;
+  const aspect = ratioW <= 21 && ratioH <= 21 ? `${ratioW}:${ratioH}` : `${(w / h).toFixed(2)}:1`;
+  const megapixels = Math.round((w * h) / 100000) / 10;
+  let quality = 'CUKUP';
+  if (megapixels < LOW_RESOLUTION_MAX_MEGAPIXELS) quality = 'RENDAH';
+  else if (megapixels >= GOOD_RESOLUTION_MIN_MEGAPIXELS) quality = 'BAIK';
+  return { width: w, height: h, megapixels, aspect, quality };
+}
+
+/**
+ * Stores the camera resolution the kiosk is actually receiving so the admin window can show it.
+ * @param {{width: number, height: number, source: 'stream'|'photo', label?: string}} info
+ */
+export function reportCameraResolution({ width, height, source, label = '' }) {
+  if (typeof localStorage === 'undefined' || !describeResolution(width, height)) return;
+  try {
+    // A captured photo has no track label; keep the one the stream reported.
+    const keptLabel = label || readCameraResolution()?.label || '';
+    localStorage.setItem(
+      CAMERA_RESOLUTION_STORAGE_KEY,
+      JSON.stringify({ width, height, source, label: keptLabel, updatedAt: new Date().toISOString() })
+    );
+  } catch {}
+}
+
+/**
+ * Reads the last resolution reported by the kiosk.
+ * @returns {{width: number, height: number, source: string, label: string, updatedAt: string}|null}
+ */
+export function readCameraResolution() {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CAMERA_RESOLUTION_STORAGE_KEY) || 'null');
+    return parsed && describeResolution(parsed.width, parsed.height) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function reportStreamResolution(stream) {
+  try {
+    const track = stream?.getVideoTracks?.()[0];
+    const settings = track?.getSettings?.() || {};
+    reportCameraResolution({
+      width: settings.width,
+      height: settings.height,
+      source: 'stream',
+      label: track?.label || ''
+    });
+  } catch {}
+}
